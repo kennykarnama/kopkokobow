@@ -1,0 +1,24 @@
+package id.kopds.kopkokobow.membership.domain;
+
+import id.kopds.kopkokobow.reporting.application.DashboardSummaryQueryService.MemberSearchBy;
+import id.kopds.kopkokobow.shared.domain.Money;
+import id.kopds.kopkokobow.shared.domain.PageResult;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+
+public interface MemberRepository {
+    Optional<Member> findById(Long id);
+    Optional<Member> findByNoAnggota(int noAnggota);
+    PageResult<Member> searchPage(String query, MemberSearchBy searchBy, MemberStatus statusFilter, int page, int pageSize);
+    int nextNoAnggota();
+    int nextNoUrut();
+    Long insertMemberWithSavings(int noAnggota, int noUrut, String nama, LocalDate tglGabung, String catatan, SavingsSnapshot initialSavings);
+    void updateProfile(Long memberId, String nama, LocalDate tglGabung, String catatan);
+    void updateSavings(Long memberId, SavingsSnapshot updated);
+    void updateStatusAndExitDate(Long memberId, MemberStatus status, LocalDate exitDate, String catatan);
+    void insertInitialDues(Long memberId, int fiscalYear, int periodMonth, Money wajib, Money dauk, LocalDate paidDate, Long journalId);
+    void settleAllActiveLoans(Long memberId, Long journalId, LocalDate settleDate);
+    List<MemberJournalItem> findMemberHistory(Long memberId, int limit);
+}

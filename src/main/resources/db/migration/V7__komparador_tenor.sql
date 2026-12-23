@@ -1,0 +1,1 @@
+ALTER TABLE komparador_tranches ADD COLUMN IF NOT EXISTS tenor_bulan INTEGER NOT NULL DEFAULT 0;

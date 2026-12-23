@@ -1,0 +1,29 @@
+server:
+  address: 127.0.0.1
+  port: 18080
+
+spring:
+  application:
+    name: kopkokobow
+  flyway:
+    enabled: false # Executed explicitly in DatabaseConfig
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
+
+vaadin:
+  launch-browser: false
+  allowed-packages: com.vaadin,org.vaadin,id.kopds.kopkokobow
+
+kopkokobow:
+  jdbc-url: ${JDBC_DATABASE_URL:}
+  default-excel-dir: /Users/kennykarnama/Documents/koperasi DS dev
+  desktop:
+    auto-open: true
+  fiscal-year-default: 2026
+
+logging:
+  level:
+    id.kopds.kopkokobow: INFO
+    org.flywaydb: INFO

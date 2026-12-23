@@ -1,0 +1,5 @@
+kopkokobow:
+  jdbc-url: jdbc:h2:mem:kopkokobow_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+  default-excel-dir: /Users/kennykarnama/Documents/koperasi DS dev
+  desktop:
+    auto-open: false

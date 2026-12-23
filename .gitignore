@@ -1,0 +1,12 @@
+target/
+.cache/
+.DS_Store
+.env
+node_modules/
+*.log
+*.db
+*.sqlite
+src/main/frontend/generated/
+.idea/
+*.iml
+.vscode/

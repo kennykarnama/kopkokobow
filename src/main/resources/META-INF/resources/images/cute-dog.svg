@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Koperasi DS Cute Dog Logo">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e3a8a"/>
+      <stop offset="100%" stop-color="#3b82f6"/>
+    </linearGradient>
+    <linearGradient id="furGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f6c177"/>
+      <stop offset="100%" stop-color="#e59a4c"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Badge Background -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bgGrad)"/>
+  <circle cx="64" cy="64" r="49" fill="#eff6ff" opacity="0.16"/>
+
+  <!-- Cute Floppy Ears -->
+  <ellipse cx="32" cy="62" rx="14" ry="22" transform="rotate(18 32 62)" fill="#b96d2f"/>
+  <ellipse cx="96" cy="62" rx="14" ry="22" transform="rotate(-18 96 62)" fill="#b96d2f"/>
+  <ellipse cx="33" cy="63" rx="8" ry="14" transform="rotate(18 33 63)" fill="#d98a45"/>
+  <ellipse cx="95" cy="63" rx="8" ry="14" transform="rotate(-18 95 63)" fill="#d98a45"/>
+
+  <!-- Collar -->
+  <path d="M40 94 Q64 106 88 94 L92 104 Q64 116 36 104 Z" fill="#dc2626"/>
+  <circle cx="64" cy="105" r="7" fill="#fbbf24" stroke="#b45309" stroke-width="1.5"/>
+  <circle cx="64" cy="105" r="2.2" fill="#fef3c7"/>
+
+  <!-- Head -->
+  <ellipse cx="64" cy="63" rx="34" ry="31" fill="url(#furGrad)"/>
+
+  <!-- Cream Forehead & Cheek Fluff -->
+  <ellipse cx="64" cy="76" rx="24" ry="18" fill="#fff4e0"/>
+  <path d="M52 44 Q64 38 76 44 Q72 56 64 59 Q56 56 52 44 Z" fill="#fff4e0" opacity="0.9"/>
+
+  <!-- Cute Eyebrows -->
+  <ellipse cx="48" cy="48" rx="4.5" ry="2.6" fill="#fff4e0"/>
+  <ellipse cx="80" cy="48" rx="4.5" ry="2.6" fill="#fff4e0"/>
+
+  <!-- Shiny Eyes -->
+  <circle cx="49" cy="60" r="6" fill="#1e293b"/>
+  <circle cx="79" cy="60" r="6" fill="#1e293b"/>
+  <circle cx="47" cy="58" r="2.2" fill="#ffffff"/>
+  <circle cx="77" cy="58" r="2.2" fill="#ffffff"/>
+  <circle cx="51" cy="62" r="1" fill="#ffffff" opacity="0.8"/>
+  <circle cx="81" cy="62" r="1" fill="#ffffff" opacity="0.8"/>
+
+  <!-- Rosy Cheeks -->
+  <ellipse cx="38" cy="72" rx="6" ry="3.8" fill="#fb7185" opacity="0.45"/>
+  <ellipse cx="90" cy="72" rx="6" ry="3.8" fill="#fb7185" opacity="0.45"/>
+
+  <!-- Cute Heart Nose -->
+  <path d="M64 76 C60 72 56 70 57 67 C58 65 62 65 64 67 C66 65 70 65 71 67 C72 70 68 72 64 76 Z" fill="#292524"/>
+  <ellipse cx="62" cy="68" rx="1.6" ry="0.9" fill="#ffffff" opacity="0.65"/>
+
+  <!-- Happy Smile & Tiny Pink Tongue -->
+  <path d="M55 78 Q60 85 64 78 Q68 85 73 78" fill="none" stroke="#292524" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M60 81 C60 88 68 88 68 81 Z" fill="#fb7185"/>
+  <line x1="64" y1="81" x2="64" y2="85" stroke="#e11d48" stroke-width="1"/>
+</svg>
