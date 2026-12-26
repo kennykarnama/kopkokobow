@@ -58,9 +58,10 @@ import org.springframework.security.core.userdetails.UserDetails;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntConsumer;
 
 @Route(value = "anggota", layout = MainLayout.class)
-@PageTitle("Anggota | Koperasi DS")
+@PageTitle("Anggota | Koperasi DHS")
 @PermitAll
 public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
 
@@ -76,6 +77,9 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
     private final Div detailPane = new Div();
 
     private Member selectedMember;
+    private IntConsumer onOpenLoket;
+    private IntConsumer onOpenPinjaman;
+    private Runnable onDataChanged;
 
     public AnggotaView(
             MembershipService membershipService,
@@ -101,6 +105,13 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
 
         loadList(1, pager.getPageSize());
         renderEmptyDetail();
+    }
+
+    public void enableEmbeddedMode(IntConsumer onOpenLoket, IntConsumer onOpenPinjaman, Runnable onDataChanged) {
+        this.onOpenLoket = onOpenLoket;
+        this.onOpenPinjaman = onOpenPinjaman;
+        this.onDataChanged = onDataChanged;
+        removeClassName("kop-page");
     }
 
     @Override
@@ -250,7 +261,11 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         String exitText = m.tglKeluar() == null ? "" : " • Non-aktif: " + m.tglKeluar();
         Div subMeta = new Div("Bergabung: " + joinText + exitText);
         subMeta.getStyle().set("font-size", "0.8rem").set("color", "var(--kop-muted)").set("margin-top", "0.15rem");
-        titleWrap.add(metaRow, nameEl, subMeta);
+        String phoneText = (m.noHp() == null || m.noHp().isBlank()) ? "-" : m.noHp();
+        String addrText = (m.tempatTinggal() == null || m.tempatTinggal().isBlank()) ? "-" : m.tempatTinggal();
+        Div contactMeta = new Div("No. HP: " + phoneText + " • Tempat Tinggal: " + addrText);
+        contactMeta.getStyle().set("font-size", "0.8rem").set("color", "var(--kop-muted)").set("margin-top", "0.15rem");
+        titleWrap.add(metaRow, nameEl, subMeta, contactMeta);
 
         if (m.catatan() != null && !m.catatan().isBlank()) {
             Div noteEl = new Div("Catatan: " + m.catatan());
@@ -263,15 +278,25 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
 
         // Action Buttons
         boolean isActive = m.status() == MemberStatus.AKTIF;
-        Button loketBtn = new Button("Terima Bayar di Loket", VaadinIcon.MONEY_DEPOSIT.create(),
-                e -> UI.getCurrent().navigate(LoketAnggotaView.class,
-                        QueryParameters.of("no", String.valueOf(m.noAnggota().value()))));
+        Button loketBtn = new Button("Terima Bayar di Loket", VaadinIcon.MONEY_DEPOSIT.create(), e -> {
+            int no = m.noAnggota().value();
+            if (onOpenLoket != null) {
+                onOpenLoket.accept(no);
+            } else {
+                UI.getCurrent().navigate(LoketAnggotaView.class, QueryParameters.of("no", String.valueOf(no)));
+            }
+        });
         loketBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_SUCCESS, ButtonVariant.LUMO_PRIMARY);
         loketBtn.setEnabled(isActive);
 
-        Button pinjamanBtn = new Button("+ Ajukan Pinjaman", VaadinIcon.PLUS_CIRCLE.create(),
-                e -> UI.getCurrent().navigate(PinjamanView.class,
-                        QueryParameters.of("no", String.valueOf(m.noAnggota().value()))));
+        Button pinjamanBtn = new Button("+ Ajukan Pinjaman", VaadinIcon.PLUS_CIRCLE.create(), e -> {
+            int no = m.noAnggota().value();
+            if (onOpenPinjaman != null) {
+                onOpenPinjaman.accept(no);
+            } else {
+                UI.getCurrent().navigate(PinjamanView.class, QueryParameters.of("no", String.valueOf(no)));
+            }
+        });
         pinjamanBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_PRIMARY);
         pinjamanBtn.setEnabled(isActive);
 
@@ -367,8 +392,16 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         TextField nama = new TextField("Nama Lengkap Anggota");
         nama.setRequiredIndicatorVisible(true);
 
+        TextField noHp = new TextField("No. HP");
+        noHp.setRequiredIndicatorVisible(true);
+        noHp.setPlaceholder("Contoh: 081234567890");
+
         DatePicker tglGabung = new DatePicker("Tanggal Bergabung");
         tglGabung.setValue(LocalDate.now());
+
+        TextField tempatTinggal = new TextField("Tempat Tinggal");
+        tempatTinggal.setRequiredIndicatorVisible(true);
+        tempatTinggal.setPlaceholder("Contoh: Jl. Raya Puputan No. 10, Denpasar");
 
         NumberField pokok = rupiahField("Simpanan Pokok (Rp)", policy.simpananPokok().rupiah());
         NumberField wajib = rupiahField("Simpanan Wajib Awal (Rp)", policy.wajibBulanan().rupiah());
@@ -391,8 +424,9 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         }
         refreshSum.run();
 
-        FormLayout form = new FormLayout(noAgt, noUrut, nama, tglGabung, pokok, wajib, dauk, sukarela, cashAcc);
+        FormLayout form = new FormLayout(noAgt, noUrut, nama, noHp, tglGabung, tempatTinggal, pokok, wajib, dauk, sukarela, cashAcc);
         form.setColspan(nama, 2);
+        form.setColspan(tempatTinggal, 2);
         dialog.add(form, catatan, sumBox);
 
         Button cancelBtn = new Button("Batal", e -> dialog.close());
@@ -402,6 +436,8 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
                         noAgt.getValue() == null ? 0 : noAgt.getValue(),
                         noUrut.getValue() == null ? 0 : noUrut.getValue(),
                         nama.getValue(),
+                        noHp.getValue(),
+                        tempatTinggal.getValue(),
                         tglGabung.getValue(),
                         Money.of(Math.round(nz(pokok))),
                         Money.of(Math.round(nz(wajib))),
@@ -414,6 +450,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
                 showSuccess(res.message());
                 loadList(1, pager.getPageSize());
                 selectMember(res.member().id());
+                if (onDataChanged != null) onDataChanged.run();
             } catch (DomainException ex) {
                 showError(ex.getMessage());
             }
@@ -432,6 +469,16 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         nama.setValue(m.nama());
         nama.setWidthFull();
 
+        TextField noHp = new TextField("No. HP");
+        noHp.setValue(m.noHp() == null ? "" : m.noHp());
+        noHp.setPlaceholder("Contoh: 081234567890");
+        noHp.setWidthFull();
+
+        TextField tempatTinggal = new TextField("Tempat Tinggal");
+        tempatTinggal.setValue(m.tempatTinggal() == null ? "" : m.tempatTinggal());
+        tempatTinggal.setPlaceholder("Contoh: Jl. Raya Puputan No. 10, Denpasar");
+        tempatTinggal.setWidthFull();
+
         DatePicker tglGabung = new DatePicker("Tanggal Bergabung");
         tglGabung.setValue(m.tglGabung());
         tglGabung.setWidthFull();
@@ -440,12 +487,15 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         catatan.setValue(m.catatan() == null ? "" : m.catatan());
         catatan.setWidthFull();
 
-        dialog.add(new VerticalLayout(nama, tglGabung, catatan));
+        dialog.add(new VerticalLayout(nama, noHp, tempatTinggal, tglGabung, catatan));
 
         Button cancelBtn = new Button("Batal", e -> dialog.close());
         Button saveBtn = new Button("Simpan Perubahan", e -> {
             try {
-                Member updated = membershipService.updateProfile(m.id(), nama.getValue(), tglGabung.getValue(), catatan.getValue());
+                Member updated = membershipService.updateProfile(
+                        m.id(), nama.getValue(), noHp.getValue(), tempatTinggal.getValue(),
+                        tglGabung.getValue(), catatan.getValue()
+                );
                 dialog.close();
                 showSuccess("Profil anggota berhasil diperbarui.");
                 loadList(pager.getCurrentPage(), pager.getPageSize());
@@ -507,6 +557,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
                 showSuccess(res.message());
                 loadList(pager.getCurrentPage(), pager.getPageSize());
                 selectMember(res.member().id());
+                if (onDataChanged != null) onDataChanged.run();
             } catch (DomainException ex) {
                 showError(ex.getMessage());
             }
@@ -572,6 +623,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
                 showSuccess(res.message());
                 loadList(pager.getCurrentPage(), pager.getPageSize());
                 selectMember(res.member().id());
+                if (onDataChanged != null) onDataChanged.run();
             } catch (DomainException ex) {
                 showError(ex.getMessage());
             }
@@ -641,6 +693,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
                 showSuccess(res.message());
                 loadList(pager.getCurrentPage(), pager.getPageSize());
                 selectMember(res.member().id());
+                if (onDataChanged != null) onDataChanged.run();
             } catch (DomainException ex) {
                 showError(ex.getMessage());
             }

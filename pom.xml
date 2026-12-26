@@ -23,6 +23,7 @@
         <postgresql.version>42.7.15</postgresql.version>
         <flyway.version>12.11.0</flyway.version>
         <poi.version>5.5.1</poi.version>
+        <openpdf.version>2.0.3</openpdf.version>
     </properties>
 
     <dependencyManagement>
@@ -85,6 +86,13 @@
             <groupId>org.apache.poi</groupId>
             <artifactId>poi-ooxml</artifactId>
             <version>${poi.version}</version>
+        </dependency>
+
+        <!-- OpenPDF for Server-Side PDF Report Exports -->
+        <dependency>
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+            <version>${openpdf.version}</version>
         </dependency>
 
         <!-- Testing (isolated H2 in PostgreSQL compatibility mode) -->

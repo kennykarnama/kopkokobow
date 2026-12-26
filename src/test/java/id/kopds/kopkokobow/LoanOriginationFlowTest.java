@@ -48,17 +48,16 @@ class LoanOriginationFlowTest {
         int fy = 2026;
         LocalDate today = LocalDate.of(2026, 6, 15);
 
-        // 1. Verify Administrasi Pinjaman Uang ratio = tenor / 10, clamped [1%, 4%]
+        // 1. Verify default loan policy rates: ADM 1%, SWK 1%, Asuransi P.U.K = tenor / 10 clamped [1%, 6%]
         KoperasiPolicy policy = policyService.loadPolicy();
+        assertEquals(1.0, policy.admPinjamanPersen());
         assertEquals(1.0, policy.swkPinjamanPersen());
-        assertEquals(1.0, policy.asuransiPinjamanPersen());
-        assertEquals(1.0, policy.calculateAdmPinjamanPercent(6));
-        assertEquals(1.0, policy.calculateAdmPinjamanPercent(10));
-        assertEquals(1.5, policy.calculateAdmPinjamanPercent(15));
-        assertEquals(2.0, policy.calculateAdmPinjamanPercent(20));
-        assertEquals(3.0, policy.calculateAdmPinjamanPercent(30));
-        assertEquals(4.0, policy.calculateAdmPinjamanPercent(40));
-        assertEquals(4.0, policy.calculateAdmPinjamanPercent(60));
+        assertEquals(1.0, policy.calculateCrppuPercent(10));
+        assertEquals(2.0, policy.calculateCrppuPercent(20));
+        assertEquals(3.0, policy.calculateCrppuPercent(30));
+        assertEquals(4.0, policy.calculateCrppuPercent(40));
+        assertEquals(6.0, policy.calculateCrppuPercent(60));
+        assertEquals(6.0, policy.calculateCrppuPercent(80));
 
         // 2. Register a fresh test member
         var nextNos = membershipService.getNextNumbers();
@@ -66,6 +65,8 @@ class LoanOriginationFlowTest {
                 nextNos.nextNoAnggota(),
                 nextNos.nextNoUrut(),
                 "TEST PINJAMAN ADM",
+                "081200000101",
+                "Denpasar",
                 today,
                 Money.of(100_000),
                 Money.ZERO,
@@ -85,17 +86,29 @@ class LoanOriginationFlowTest {
         long bungaRevBefore = beforeBal.getOrDefault(AccountCode.PENDAPATAN_BUNGA_SP.code(), Money.ZERO).rupiah();
         long kasBefore = beforeBal.getOrDefault(AccountCode.KAS_TUNAI.code(), Money.ZERO).rupiah();
 
-        // 3. Submit Loan 1: Rp 20,000,000, 20X -> default SWK 1%, Asuransi 1%, Adm Pinjaman 2%, Sukarela 0%
+        // 3. Submit Loan 1: Rp 20,000,000, 20X REGULER -> default ADM 1%, SWK 1%, Asuransi P.U.K 2%, Sukarela 0%
         LoanDeductionBreakdown def20 = lendingService.defaultDeductions(Money.of(20_000_000), 20, LoanType.REGULER);
+        assertEquals(1.0, def20.admPersen());
+        assertEquals(Money.of(200_000), def20.potonganAdm());
         assertEquals(1.0, def20.swkPersen());
         assertEquals(Money.of(200_000), def20.potonganSwk());
-        assertEquals(1.0, def20.asuransiPersen());
-        assertEquals(Money.of(200_000), def20.potonganAsuransi());
+        assertEquals(2.0, def20.asuransiPersen());
+        assertEquals(Money.of(400_000), def20.potonganAsuransi());
         assertEquals(0.0, def20.sukarelaPersen());
         assertEquals(Money.ZERO, def20.potonganSukarela());
-        assertEquals(2.0, def20.admPersen());
-        assertEquals(Money.of(400_000), def20.potonganAdm());
         assertEquals(Money.of(800_000), def20.totalPotongan());
+
+        // Verify 50M / 40X REGULER matches Daftar Peminjam photo (ADM 1% + SWK 1% + Asuransi 4% = 6% = 3,000,000)
+        LoanDeductionBreakdown def40 = lendingService.defaultDeductions(Money.of(50_000_000), 40, LoanType.REGULER);
+        assertEquals(Money.of(500_000), def40.potonganAdm());
+        assertEquals(Money.of(500_000), def40.potonganSwk());
+        assertEquals(4.0, def40.asuransiPersen());
+        assertEquals(Money.of(2_000_000), def40.potonganAsuransi());
+        assertEquals(Money.of(3_000_000), def40.totalPotongan());
+
+        // Verify JANGKA_PENDEK (Sementara) defaults to 0% / 0% / 0%
+        LoanDeductionBreakdown defShort = lendingService.defaultDeductions(Money.of(15_000_000), 3, LoanType.JANGKA_PENDEK);
+        assertEquals(Money.ZERO, defShort.totalPotongan());
 
         LoanApplication loan1 = lendingService.submitAndRealizeImmediately(new SubmitLoanCmd(
                 memberId,
@@ -129,13 +142,13 @@ class LoanOriginationFlowTest {
         Map<String, Money> midBal = accountingService.getAccountBalances(fy);
         assertEquals(piutangBefore + 20_000_000L, midBal.get(AccountCode.PIUTANG_SP.code()).rupiah());
         assertEquals(swkBefore + 200_000L, midBal.get(AccountCode.SIMPANAN_SWK.code()).rupiah());
-        assertEquals(crppuBefore + 200_000L, midBal.get(AccountCode.CADANGAN_CRPPU.code()).rupiah());
-        assertEquals(admRevBefore + 400_000L, midBal.get(AccountCode.PENDAPATAN_ADM_SP.code()).rupiah());
+        assertEquals(crppuBefore + 400_000L, midBal.get(AccountCode.CADANGAN_CRPPU.code()).rupiah());
+        assertEquals(admRevBefore + 200_000L, midBal.get(AccountCode.PENDAPATAN_ADM_SP.code()).rupiah());
         assertEquals(skrBefore, midBal.getOrDefault(AccountCode.SIMPANAN_SUKARELA.code(), Money.ZERO).rupiah());
         assertEquals(kasBefore - 19_200_000L, midBal.get(AccountCode.KAS_TUNAI.code()).rupiah());
         assertTrue(accountingService.getNeracaSnapshot(fy).isBalanced());
 
-        // 4. Submit Pending Loan 2 (Top-Up closing Loan 1): Rp 30,000,000, 30X -> Adm Pinjaman 3%
+        // 4. Submit Pending Loan 2 (Top-Up closing Loan 1): Rp 30,000,000, 30X -> Bendahara sets ADM 1%, SWK 1%, Asuransi 3%
         LoanApplication pending2 = lendingService.submitApplication(new SubmitLoanCmd(
                 memberId,
                 LoanType.REGULER,
@@ -143,7 +156,7 @@ class LoanOriginationFlowTest {
                 today.plusDays(1),
                 30,
                 1.5,
-                1.0, 1.0, 0.0, 2.0, // initially Adm 2%, Bendahara will update to 3%
+                1.0, 1.0, 0.0, 1.0, // initially Asuransi 1%, Bendahara updates to 3%
                 loan1.id(),
                 Money.of(300_000),
                 AccountCode.KAS_TUNAI.code(),
@@ -152,13 +165,13 @@ class LoanOriginationFlowTest {
         assertEquals(LoanStatus.MENUNGGU_ACC, pending2.status());
         assertEquals(Money.of(20_000_000), pending2.topupPayoffPokok());
 
-        // Bendahara updates Loan 2 -> Adm Pinjaman 3% = 900k
+        // Bendahara updates Loan 2 -> Asuransi P.U.K 3% = 900k
         LoanApplication updated2 = lendingService.updateAsuransiPinjaman(pending2.id(), new UpdateAsuransiCmd(
-                1.0, 1.0, 0.0, 3.0, Money.of(300_000), AccountCode.KAS_TUNAI.code(), "Updated by Bendahara"
+                1.0, 3.0, 0.0, 1.0, Money.of(300_000), AccountCode.KAS_TUNAI.code(), "Updated by Bendahara"
         ), "bendahara");
-        assertEquals(3.0, updated2.deductions().admPersen());
-        assertEquals(Money.of(900_000), updated2.deductions().potonganAdm());
-        assertEquals(Money.of(1_500_000), updated2.deductions().totalPotongan()); // 300k + 300k + 900k
+        assertEquals(3.0, updated2.deductions().asuransiPersen());
+        assertEquals(Money.of(900_000), updated2.deductions().potonganAsuransi());
+        assertEquals(Money.of(1_500_000), updated2.deductions().totalPotongan()); // 300k + 900k + 300k
         // Net = 30,000,000 - 1,500,000 - 20,000,000 - 300,000 = 8,200,000
         assertEquals(Money.of(8_200_000), updated2.netCashHanded());
 
@@ -182,8 +195,8 @@ class LoanOriginationFlowTest {
         Map<String, Money> afterTopup = accountingService.getAccountBalances(fy);
         assertEquals(piutangBefore + 30_000_000L, afterTopup.get(AccountCode.PIUTANG_SP.code()).rupiah());
         assertEquals(swkBefore + 500_000L, afterTopup.get(AccountCode.SIMPANAN_SWK.code()).rupiah());
-        assertEquals(crppuBefore + 500_000L, afterTopup.get(AccountCode.CADANGAN_CRPPU.code()).rupiah());
-        assertEquals(admRevBefore + 1_300_000L, afterTopup.get(AccountCode.PENDAPATAN_ADM_SP.code()).rupiah());
+        assertEquals(crppuBefore + 1_300_000L, afterTopup.get(AccountCode.CADANGAN_CRPPU.code()).rupiah());
+        assertEquals(admRevBefore + 500_000L, afterTopup.get(AccountCode.PENDAPATAN_ADM_SP.code()).rupiah());
         assertEquals(skrBefore, afterTopup.getOrDefault(AccountCode.SIMPANAN_SUKARELA.code(), Money.ZERO).rupiah());
         assertEquals(bungaRevBefore + 300_000L, afterTopup.get(AccountCode.PENDAPATAN_BUNGA_SP.code()).rupiah());
         assertEquals(kasBefore - 19_200_000L - 8_200_000L, afterTopup.get(AccountCode.KAS_TUNAI.code()).rupiah());

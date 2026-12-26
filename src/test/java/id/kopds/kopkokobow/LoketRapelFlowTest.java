@@ -44,7 +44,7 @@ class LoketRapelFlowTest {
     void rapelMultiMonthInstallmentVoidAndFullPayoffMaintainExactZeroBalance() {
         // 1. Register test member #951 with zero initial monthly dues
         var reg = membershipService.registerMember(new RegisterMemberCmd(
-                951, 951, "Wayan Rapel Uji", LocalDate.of(2026, 1, 2),
+                951, 951, "Wayan Rapel Uji", "081200000951", "Gianyar", LocalDate.of(2026, 1, 2),
                 Money.of(100_000), Money.ZERO, Money.ZERO, Money.ZERO,
                 AccountCode.KAS_TUNAI.code(), "Test Rapel"
         ), "bendahara");

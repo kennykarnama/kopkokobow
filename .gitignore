@@ -10,3 +10,5 @@ src/main/frontend/generated/
 .idea/
 *.iml
 .vscode/
+sample_reports/
+TODO

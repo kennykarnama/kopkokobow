@@ -20,14 +20,12 @@ import com.vaadin.flow.router.AfterNavigationObserver;
 import com.vaadin.flow.spring.security.AuthenticationContext;
 import id.kopds.kopkokobow.settings.domain.AppUser;
 import id.kopds.kopkokobow.settings.domain.UserRepository;
+import id.kopds.kopkokobow.settings.domain.UserRole;
 import id.kopds.kopkokobow.settings.infrastructure.DatabaseConfig.DatabaseInfo;
-import id.kopds.kopkokobow.ui.anggota.AnggotaView;
-import id.kopds.kopkokobow.ui.dashboard.BerandaView;
-import id.kopds.kopkokobow.ui.kas.KasKomparadorView;
 import id.kopds.kopkokobow.ui.laporan.PembukuanLaporanView;
-import id.kopds.kopkokobow.ui.loket.LoketAnggotaView;
+import id.kopds.kopkokobow.ui.layout.MainLayout;
 import id.kopds.kopkokobow.ui.pengaturan.PengaturanImportView;
-import id.kopds.kopkokobow.ui.pinjaman.PinjamanView;
+import id.kopds.kopkokobow.ui.workspace.MejaKerjaView;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.security.core.userdetails.UserDetails;
 
@@ -88,12 +86,12 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
     private void createDrawer() {
         Div brand = new Div();
         brand.addClassName("kop-sidebar-brand");
-        Image logo = new Image("images/cute-dog.svg", "Logo Koperasi DS");
+        Image logo = new Image("images/koperasi-dhs-logo.png", "Logo Koperasi Dana Hidup Sejahtera (DHS)");
         logo.setWidth("42px");
         logo.setHeight("42px");
-        logo.getStyle().set("border-radius", "12px").set("flex-shrink", "0").set("box-shadow", "0 2px 6px rgba(30,58,138,0.18)");
+        logo.getStyle().set("object-fit", "contain").set("flex-shrink", "0");
         Div textWrap = new Div();
-        Div title = new Div("Koperasi DS");
+        Div title = new Div("Koperasi DHS");
         title.addClassName("kop-brand-title");
         Div sub = new Div("Dana Hidup Sejahtera");
         sub.addClassName("kop-brand-subtitle");
@@ -103,13 +101,16 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
         SideNav nav = new SideNav();
         nav.setLabel("Menu Utama");
         nav.getStyle().set("padding", "0.65rem 0.75rem");
-        nav.addItem(new SideNavItem("Beranda", BerandaView.class, VaadinIcon.HOME.create()));
-        nav.addItem(new SideNavItem("Anggota", AnggotaView.class, VaadinIcon.USER_CARD.create()));
-        nav.addItem(new SideNavItem("Loket Harian", LoketAnggotaView.class, VaadinIcon.USERS.create()));
-        nav.addItem(new SideNavItem("Pinjaman", PinjamanView.class, VaadinIcon.MONEY_DEPOSIT.create()));
-        nav.addItem(new SideNavItem("Kas & Komparador", KasKomparadorView.class, VaadinIcon.WALLET.create()));
-        nav.addItem(new SideNavItem("Pembukuan & Laporan", PembukuanLaporanView.class, VaadinIcon.FILE_TEXT_O.create()));
-        nav.addItem(new SideNavItem("Pengaturan & Import", PengaturanImportView.class, VaadinIcon.COG.create()));
+        UserRole role = currentRole();
+        boolean monitorOnly = (role == UserRole.SEKRETARIS || role == UserRole.PENGAWAS);
+        if (monitorOnly) {
+            nav.addItem(new SideNavItem("Meja Sekretaris", MejaKerjaView.class, VaadinIcon.DASHBOARD.create()));
+            nav.addItem(new SideNavItem("Laporan & Buku", PembukuanLaporanView.class, VaadinIcon.FILE_TEXT_O.create()));
+        } else {
+            nav.addItem(new SideNavItem("Meja Kerja", MejaKerjaView.class, VaadinIcon.WORKPLACE.create()));
+            nav.addItem(new SideNavItem("Laporan & Buku", PembukuanLaporanView.class, VaadinIcon.FILE_TEXT_O.create()));
+            nav.addItem(new SideNavItem("Pengaturan", PengaturanImportView.class, VaadinIcon.COG.create()));
+        }
 
         Scroller scroller = new Scroller(nav);
         scroller.setSizeFull();
@@ -150,9 +151,18 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
         addToDrawer(drawerContent);
     }
 
+    private UserRole currentRole() {
+        var maybeUser = authContext.getAuthenticatedUser(UserDetails.class);
+        if (maybeUser.isEmpty()) return UserRole.KASIR;
+        AppUser appUser = userRepository.findByUsername(maybeUser.get().getUsername()).orElse(null);
+        return appUser == null ? UserRole.KASIR : appUser.role();
+    }
+
     @Override
     public void afterNavigation(AfterNavigationEvent event) {
         String path = event.getLocation().getPath();
+        UserRole role = currentRole();
+        boolean monitorOnly = (role == UserRole.SEKRETARIS || role == UserRole.PENGAWAS);
         String title = switch (path) {
             case "anggota" -> "Manajemen Anggota Koperasi";
             case "loket" -> "Loket Harian (Rapel & Pinjaman)";
@@ -160,7 +170,10 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
             case "kas" -> "Kas, Bank BRI & Modal Komparador";
             case "laporan" -> "Pembukuan & Laporan Keuangan";
             case "pengaturan" -> "Pengaturan Koperasi, Import Excel & Backup";
-            default -> "Beranda • Ringkasan Koperasi DS";
+            case "ringkasan" -> "Ringkasan • Koperasi Dana Hidup Sejahtera (DHS)";
+            default -> monitorOnly
+                    ? "Meja Kerja Sekretaris • Monitor & Laporan Koperasi DHS"
+                    : "Meja Kerja Bendahara • Koperasi Dana Hidup Sejahtera (DHS)";
         };
         pageTitle.setText(title);
     }

@@ -2,6 +2,7 @@ package id.kopds.kopkokobow.ui.pengaturan;
 
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.button.ButtonVariant;
+import com.vaadin.flow.component.checkbox.Checkbox;
 import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.formlayout.FormLayout;
 import com.vaadin.flow.component.html.Anchor;
@@ -16,6 +17,7 @@ import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.tabs.Tab;
 import com.vaadin.flow.component.tabs.Tabs;
+import com.vaadin.flow.component.textfield.IntegerField;
 import com.vaadin.flow.component.textfield.NumberField;
 import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.router.PageTitle;
@@ -25,6 +27,9 @@ import com.vaadin.flow.spring.security.AuthenticationContext;
 import id.kopds.kopkokobow.reporting.application.ExcelMigrationService;
 import id.kopds.kopkokobow.reporting.domain.ExcelImportPreview;
 import id.kopds.kopkokobow.reporting.domain.ExcelImportResult;
+import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig;
+import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig.ConnectionMode;
+import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.settings.application.DatabaseBackupService;
 import id.kopds.kopkokobow.settings.application.PolicySettingsService;
 import id.kopds.kopkokobow.settings.domain.KoperasiPolicy;
@@ -39,13 +44,14 @@ import java.time.LocalDate;
 import java.nio.file.Path;
 
 @Route(value = "pengaturan", layout = MainLayout.class)
-@PageTitle("Pengaturan & Import | Koperasi DS")
+@PageTitle("Pengaturan & Import | Koperasi DHS")
 @PermitAll
 public class PengaturanImportView extends VerticalLayout {
 
     private final transient PolicySettingsService policyService;
     private final transient ExcelMigrationService migrationService;
     private final transient DatabaseBackupService backupService;
+    private final transient ThermalPrinterService thermalPrinterService;
     private final transient AuthenticationContext authContext;
     private final String defaultExcelDir;
 
@@ -53,12 +59,14 @@ public class PengaturanImportView extends VerticalLayout {
             PolicySettingsService policyService,
             ExcelMigrationService migrationService,
             DatabaseBackupService backupService,
+            ThermalPrinterService thermalPrinterService,
             AuthenticationContext authContext,
             @Value("${kopkokobow.default-excel-dir}") String defaultExcelDir
     ) {
         this.policyService = policyService;
         this.migrationService = migrationService;
         this.backupService = backupService;
+        this.thermalPrinterService = thermalPrinterService;
         this.authContext = authContext;
         this.defaultExcelDir = defaultExcelDir;
 
@@ -67,25 +75,29 @@ public class PengaturanImportView extends VerticalLayout {
         setPadding(false);
 
         Tab tabAturan = new Tab(VaadinIcon.SLIDERS.create(), new Span("Aturan Koperasi"));
+        Tab tabPrinter = new Tab(VaadinIcon.PRINT.create(), new Span("Printer Thermal (80mm)"));
         Tab tabImport = new Tab(VaadinIcon.FILE_TABLE.create(), new Span("Import Data Excel 2026"));
         Tab tabBackup = new Tab(VaadinIcon.DATABASE.create(), new Span("Backup Database"));
 
-        Tabs tabs = new Tabs(tabAturan, tabImport, tabBackup);
+        Tabs tabs = new Tabs(tabAturan, tabPrinter, tabImport, tabBackup);
         tabs.setWidthFull();
 
         Div content = new Div();
         content.setWidthFull();
 
         Div panelAturan = buildAturanPanel();
+        Div panelPrinter = buildPrinterPanel();
         Div panelImport = buildImportPanel();
         Div panelBackup = buildBackupPanel();
+        panelPrinter.setVisible(false);
         panelImport.setVisible(false);
         panelBackup.setVisible(false);
 
-        content.add(panelAturan, panelImport, panelBackup);
+        content.add(panelAturan, panelPrinter, panelImport, panelBackup);
 
         tabs.addSelectedChangeListener(e -> {
             panelAturan.setVisible(e.getSelectedTab() == tabAturan);
+            panelPrinter.setVisible(e.getSelectedTab() == tabPrinter);
             panelImport.setVisible(e.getSelectedTab() == tabImport);
             panelBackup.setVisible(e.getSelectedTab() == tabBackup);
         });
@@ -130,21 +142,22 @@ public class PengaturanImportView extends VerticalLayout {
         ComboBox<String> metodeBunga = new ComboBox<>("Metode Bunga");
         metodeBunga.setItems("FLAT", "MENURUN");
         metodeBunga.setValue(p.metodeBunga());
-        NumberField swkPct = pctNumber("Potongan SWK (%)", p.swkPinjamanPersen());
-        NumberField asuransiPct = pctNumber("Asuransi Perlindungan Pinj. Uang (%)", p.asuransiPinjamanPersen());
-        NumberField admPerBln = pctNumber("Adm Pinjaman per Bulan Tenor (%, tenor ÷ 10)", p.admPerBulanPersen());
-        NumberField admMin = pctNumber("Adm Pinjaman Minimum (%)", p.admMinPersen());
-        NumberField admMax = pctNumber("Adm Pinjaman Maksimum (%)", p.admMaxPersen());
-        NumberField crppuPerBln = pctNumber("CRPPU per Bulan Tenor (%)", p.crppuPerBulanPersen());
-        NumberField crppuMin = pctNumber("CRPPU Minimum (%)", p.crppuMinPersen());
-        NumberField crppuMax = pctNumber("CRPPU Maksimum (%)", p.crppuMaxPersen());
+        NumberField admPct = pctNumber("ADM Pinjaman Reguler (%)", p.admPinjamanPersen());
+        NumberField swkPct = pctNumber("SWK Reguler (%)", p.swkPinjamanPersen());
+        NumberField asuransiPct = pctNumber("Asuransi P.U.K Default (%)", p.asuransiPinjamanPersen());
+        NumberField admPerBln = pctNumber("Adm per Bulan Tenor (legacy %)", p.admPerBulanPersen());
+        NumberField admMin = pctNumber("Adm Minimum (legacy %)", p.admMinPersen());
+        NumberField admMax = pctNumber("Adm Maksimum (legacy %)", p.admMaxPersen());
+        NumberField crppuPerBln = pctNumber("Asuransi Perlind P.U.K per Bulan Tenor (%, tenor ÷ 10)", p.crppuPerBulanPersen());
+        NumberField crppuMin = pctNumber("Asuransi P.U.K Minimum (%)", p.crppuMinPersen());
+        NumberField crppuMax = pctNumber("Asuransi P.U.K Maksimum (%)", p.crppuMaxPersen());
         NumberField batasAcc = rupiahNumber("Batas Pengeluaran Wajib ACC Ketua (Rp)", p.batasAccKetua().rupiah());
 
         FormLayout f2 = new FormLayout(
                 bungaReg, bungaPendek, metodeBunga,
-                swkPct, asuransiPct, admPerBln,
-                admMin, admMax, batasAcc,
-                crppuPerBln, crppuMin, crppuMax
+                admPct, swkPct, batasAcc,
+                crppuPerBln, crppuMin, crppuMax,
+                asuransiPct, admPerBln, admMin, admMax
         );
         f2.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1), new FormLayout.ResponsiveStep("600px", 3));
         cLoan.add(h2, f2);
@@ -200,7 +213,7 @@ public class PengaturanImportView extends VerticalLayout {
                         nz(bungaReg),
                         nz(bungaPendek),
                         metodeBunga.getValue(),
-                        nz(admMin),
+                        nz(admPct),
                         nz(swkPct),
                         nz(asuransiPct),
                         nz(admPerBln),
@@ -383,6 +396,111 @@ public class PengaturanImportView extends VerticalLayout {
         downloadLink.add(backupBtn);
 
         card.add(title, providerInfo, urlInfo, note, downloadLink);
+        return card;
+    }
+
+    private Div buildPrinterPanel() {
+        ThermalPrinterConfig cfg = thermalPrinterService.loadConfig();
+
+        Div card = new Div();
+        card.addClassName("kop-card");
+        card.setWidthFull();
+
+        H3 title = new H3("Pengaturan Printer Struk Thermal 80mm (Iware XH-80UL)");
+        title.getStyle().set("margin", "0 0 0.3rem 0").set("font-size", "1.05rem");
+        Paragraph info = new Paragraph(
+                "Pengaturan disimpan lokal per komputer di " + ThermalPrinterService.defaultConfigFile()
+                        + ". Mendukung cetak langsung ESC/POS via USB atau LAN (TCP 9100), serta PDF 80mm."
+        );
+        info.getStyle().set("font-size", "0.82rem").set("color", "var(--kop-muted)").set("margin", "0 0 0.9rem 0");
+
+        ComboBox<ConnectionMode> modeCombo = new ComboBox<>("Mode Koneksi Printer");
+        modeCombo.setItems(ConnectionMode.values());
+        modeCombo.setItemLabelGenerator(ConnectionMode::label);
+        modeCombo.setValue(cfg.mode());
+        modeCombo.setWidthFull();
+
+        ComboBox<String> usbCombo = new ComboBox<>("Nama Printer USB / Windows");
+        usbCombo.setAllowCustomValue(true);
+        usbCombo.setItems(thermalPrinterService.listInstalledPrinters());
+        if (!cfg.usbPrinterName().isBlank()) usbCombo.setValue(cfg.usbPrinterName());
+        usbCombo.setPlaceholder("Mis. IWARE XH-80UL atau POS-80");
+        usbCombo.addCustomValueSetListener(e -> usbCombo.setValue(e.getDetail()));
+        usbCombo.setWidthFull();
+
+        Button reloadPrintersBtn = new Button("Muat Ulang Daftar Printer", VaadinIcon.REFRESH.create(), e -> {
+            var list = thermalPrinterService.listInstalledPrinters();
+            usbCombo.setItems(list);
+            Notification.show("Ditemukan " + list.size() + " printer terpasang.", 2500, Notification.Position.TOP_END);
+        });
+
+        TextField lanHost = new TextField("IP Printer LAN");
+        lanHost.setValue(cfg.lanHost());
+        lanHost.setPlaceholder("192.168.1.100");
+
+        IntegerField lanPort = new IntegerField("Port LAN");
+        lanPort.setValue(cfg.lanPort());
+        lanPort.setMin(1);
+        lanPort.setMax(65535);
+
+        ComboBox<Integer> copiesCombo = new ComboBox<>("Jumlah Lembar Default");
+        copiesCombo.setItems(1, 2, 3);
+        copiesCombo.setItemLabelGenerator(c -> c + " Lembar");
+        copiesCombo.setValue(cfg.defaultCopies());
+
+        TextField bendaharaField = new TextField("Nama Bendahara di Struk");
+        bendaharaField.setValue(cfg.namaBendahara());
+
+        Checkbox allItemsCb = new Checkbox("Tampilkan lengkap 11 item (MODEL: KM)");
+        allItemsCb.setValue(cfg.showAll11Items());
+
+        Checkbox autoCutCb = new Checkbox("Potong Kertas Otomatis (Auto-Cut ESC/POS)");
+        autoCutCb.setValue(cfg.autoCut());
+
+        FormLayout form = new FormLayout(modeCombo, usbCombo, lanHost, lanPort, copiesCombo, bendaharaField);
+        form.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1), new FormLayout.ResponsiveStep("640px", 2));
+
+        HorizontalLayout checks = new HorizontalLayout(allItemsCb, autoCutCb, reloadPrintersBtn);
+        checks.setAlignItems(Alignment.CENTER);
+        checks.getStyle().set("flex-wrap", "wrap").set("margin", "0.75rem 0");
+
+        Button saveBtn = new Button("Simpan Pengaturan Printer", VaadinIcon.CHECK.create(), e -> {
+            try {
+                ThermalPrinterConfig updated = new ThermalPrinterConfig(
+                        modeCombo.getValue(),
+                        usbCombo.getValue() == null ? "" : usbCombo.getValue().trim(),
+                        lanHost.getValue(),
+                        lanPort.getValue() == null ? 9100 : lanPort.getValue(),
+                        copiesCombo.getValue() == null ? 2 : copiesCombo.getValue(),
+                        Boolean.TRUE.equals(allItemsCb.getValue()),
+                        Boolean.TRUE.equals(autoCutCb.getValue()),
+                        bendaharaField.getValue()
+                );
+                thermalPrinterService.saveConfig(updated);
+                Notification.show("Pengaturan printer berhasil disimpan!", 3500, Notification.Position.TOP_END)
+                        .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+            } catch (Exception ex) {
+                Notification.show("Gagal menyimpan: " + ex.getMessage(), 5000, Notification.Position.TOP_CENTER)
+                        .addThemeVariants(NotificationVariant.LUMO_ERROR);
+            }
+        });
+        saveBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+
+        Button testBtn = new Button("Uji Cetak (Test Print)", VaadinIcon.PRINT.create(), e -> {
+            try {
+                thermalPrinterService.printTestReceipt();
+                Notification.show("Test print terkirim ke " + thermalPrinterService.describeActivePrinter(), 4000, Notification.Position.TOP_END)
+                        .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+            } catch (DomainException ex) {
+                Notification.show(ex.getMessage(), 6500, Notification.Position.TOP_CENTER)
+                        .addThemeVariants(NotificationVariant.LUMO_ERROR);
+            }
+        });
+
+        HorizontalLayout actions = new HorizontalLayout(saveBtn, testBtn);
+        actions.getStyle().set("margin-top", "0.75rem");
+
+        card.add(title, info, form, checks, actions);
         return card;
     }
 

@@ -26,7 +26,7 @@ if (-not $hasWix) {
 }
 
 $JarName = "kopkokobow-0.1.0-SNAPSHOT.jar"
-$IconPath = "packaging\icons\cute-dog.ico"
+$IconPath = "packaging\icons\koperasi-dhs.ico"
 $StageDir = "target\jpackage-input"
 $DistDir = "target\dist"
 
@@ -50,7 +50,7 @@ Copy-Item "target\$JarName" "$StageDir\$JarName"
 Write-Host "3/3 Building native Windows .$Type installer with jpackage..." -ForegroundColor Cyan
 & jpackage `
     --type $Type `
-    --name "Koperasi DS" `
+    --name "Koperasi DHS" `
     --app-version $AppVersion `
     --vendor "Koperasi Dana Hidup Sejahtera" `
     --icon $IconPath `
@@ -61,7 +61,7 @@ Write-Host "3/3 Building native Windows .$Type installer with jpackage..." -Fore
     --java-options "-Djava.awt.headless=false" `
     --win-shortcut `
     --win-menu `
-    --win-menu-group "Koperasi DS" `
+    --win-menu-group "Koperasi DHS" `
     --win-dir-chooser `
     --win-per-user-install `
     --dest $DistDir

@@ -53,4 +53,14 @@ class DesktopConfigTest {
         assertEquals(19090, DesktopShellSupport.resolveServerPort(new String[]{"--server.port=19090"}));
         assertEquals(18080, DesktopShellSupport.resolveServerPort(new String[]{"--server.port=notanumber"}));
     }
+
+    @Test
+    void extractCurrentSchemaParsesQueryParamCleanly() {
+        assertEquals("dev_testing1", DatabaseConfig.extractCurrentSchema(
+                "jdbc:postgresql://host:26257/kopdsdev?sslmode=verify-full&currentSchema=dev_testing1&user=kenny"));
+        assertEquals("sim_2", DatabaseConfig.extractCurrentSchema(
+                "jdbc:postgresql://host:26257/kopdsdev?currentSchema=sim_2"));
+        assertNull(DatabaseConfig.extractCurrentSchema(
+                "jdbc:postgresql://host:26257/kopdsdev?sslmode=verify-full&user=kenny"));
+    }
 }

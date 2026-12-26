@@ -7,13 +7,15 @@ import id.kopds.kopkokobow.shared.domain.Money;
 import java.time.LocalDate;
 
 /**
- * Aggregate Root for Koperasi DS membership lifecycle.
+ * Aggregate Root for Koperasi Dana Hidup Sejahtera (DHS) membership lifecycle.
  */
 public record Member(
         Long id,
         MemberNumber noAnggota,
         Integer noUrut,
         String nama,
+        String noHp,
+        String tempatTinggal,
         MemberStatus status,
         LocalDate tglGabung,
         LocalDate tglKeluar,

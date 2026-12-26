@@ -70,6 +70,12 @@ public class MembershipService {
         if (cmd.nama() == null || cmd.nama().trim().length() < 2) {
             throw new DomainException("Nama anggota minimal 2 karakter.");
         }
+        if (cmd.noHp() == null || cmd.noHp().isBlank()) {
+            throw new DomainException("No. HP anggota wajib diisi.");
+        }
+        if (cmd.tempatTinggal() == null || cmd.tempatTinggal().isBlank()) {
+            throw new DomainException("Tempat tinggal anggota wajib diisi.");
+        }
         if (memberRepository.findByNoAnggota(cmd.noAnggota()).isPresent()) {
             throw new DomainException("Nomor anggota " + String.format("%03d", cmd.noAnggota()) + " sudah digunakan.");
         }
@@ -82,10 +88,12 @@ public class MembershipService {
         );
         LocalDate joinDate = cmd.tglGabung() == null ? LocalDate.now() : cmd.tglGabung();
         String upperName = cmd.nama().trim().toUpperCase(Locale.ROOT);
+        String cleanPhone = cmd.noHp().trim();
+        String cleanAddress = cmd.tempatTinggal().trim();
         int noUrut = cmd.noUrut() > 0 ? cmd.noUrut() : memberRepository.nextNoUrut();
 
         Long memberId = memberRepository.insertMemberWithSavings(
-                cmd.noAnggota(), noUrut, upperName, joinDate, cmd.catatan(), initial
+                cmd.noAnggota(), noUrut, upperName, cleanPhone, cleanAddress, joinDate, cmd.catatan(), initial
         );
 
         Money totalDeposit = initial.totalAll();
@@ -141,12 +149,14 @@ public class MembershipService {
     }
 
     @Transactional
-    public Member updateProfile(Long memberId, String nama, LocalDate tglGabung, String catatan) {
+    public Member updateProfile(Long memberId, String nama, String noHp, String tempatTinggal, LocalDate tglGabung, String catatan) {
         getMemberDetail(memberId);
         if (nama == null || nama.trim().length() < 2) {
             throw new DomainException("Nama anggota minimal 2 karakter.");
         }
-        memberRepository.updateProfile(memberId, nama.trim().toUpperCase(Locale.ROOT), tglGabung, catatan);
+        String cleanPhone = (noHp == null || noHp.isBlank()) ? null : noHp.trim();
+        String cleanAddress = (tempatTinggal == null || tempatTinggal.isBlank()) ? null : tempatTinggal.trim();
+        memberRepository.updateProfile(memberId, nama.trim().toUpperCase(Locale.ROOT), cleanPhone, cleanAddress, tglGabung, catatan);
         return getMemberDetail(memberId);
     }
 
@@ -371,6 +381,8 @@ public class MembershipService {
             int noAnggota,
             int noUrut,
             String nama,
+            String noHp,
+            String tempatTinggal,
             LocalDate tglGabung,
             Money simpananPokok,
             Money simpananWajib,

@@ -36,8 +36,8 @@ public class KopkokobowApplication implements AppShellConfigurator {
 
     @Override
     public void configurePage(AppShellSettings settings) {
-        settings.setPageTitle("Koperasi DS — kopkokobow");
-        settings.addFavIcon("icon", "images/cute-dog.svg", "any");
+        settings.setPageTitle("Koperasi Dana Hidup Sejahtera (DHS)");
+        settings.addFavIcon("icon", "images/koperasi-dhs-logo.png", "256x256");
     }
 
     public static void main(String[] args) {
@@ -47,7 +47,7 @@ public class KopkokobowApplication implements AppShellConfigurator {
             System.setProperty("java.awt.headless", "false");
             String url = "http://127.0.0.1:" + port;
             if (DesktopShellSupport.isServerAlreadyRunning(port)) {
-                log.info("Koperasi DS sudah berjalan di {}, membuka jendela aplikasi...", url);
+                log.info("Koperasi DHS sudah berjalan di {}, membuka jendela aplikasi...", url);
                 DesktopShellSupport.openAppWindow(url);
                 return;
             }
@@ -66,7 +66,7 @@ public class KopkokobowApplication implements AppShellConfigurator {
     @EventListener(ApplicationReadyEvent.class)
     public void launchDesktopWindow() {
         String url = "http://127.0.0.1:" + serverPort;
-        log.info("Koperasi DS (kopkokobow) siap digunakan di {}", url);
+        log.info("Koperasi Dana Hidup Sejahtera (DHS) siap digunakan di {}", url);
         if (!autoOpenDesktop) {
             return;
         }

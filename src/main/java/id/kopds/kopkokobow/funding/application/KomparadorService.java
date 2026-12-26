@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class KomparadorService {
@@ -256,6 +257,13 @@ public class KomparadorService {
 
     public List<KomparadorLender> listLenders() {
         return komparadorRepository.findAllLenders();
+    }
+
+    public Optional<KomparadorLender> findLenderById(Long lenderId) {
+        if (lenderId == null) {
+            return Optional.empty();
+        }
+        return komparadorRepository.findLenderById(lenderId);
     }
 
     public List<KomparadorTranche> listTranches(String query, TrancheStatus statusFilter) {

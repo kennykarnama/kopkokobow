@@ -46,13 +46,16 @@ public class LendingService {
     }
 
     public LoanDeductionBreakdown defaultDeductions(Money pokokAwal, int tenorBulan, LoanType type) {
+        if (type == LoanType.JANGKA_PENDEK) {
+            return LoanDeductionBreakdown.fromPercentages(pokokAwal, 0.0, 0.0, 0.0, 0.0);
+        }
         KoperasiPolicy policy = policyService.loadPolicy();
         return LoanDeductionBreakdown.fromPercentages(
                 pokokAwal,
                 policy.swkPinjamanPersen(),
-                policy.asuransiPinjamanPersen(),
+                policy.calculateCrppuPercent(tenorBulan),
                 0.0,
-                policy.calculateAdmPinjamanPercent(tenorBulan)
+                policy.admPinjamanPersen()
         );
     }
 

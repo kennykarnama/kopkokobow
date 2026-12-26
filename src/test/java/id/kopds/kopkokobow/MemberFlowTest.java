@@ -40,14 +40,28 @@ class MemberFlowTest {
     void registerEditWithdrawResignAndDeathClaimMaintainExactZeroBalance() {
         // 1. Register new member #901 with Pokok 100k + Wajib 15k + DAUK 15k + Sukarela 500k
         Money kasBefore = accountingService.getAccountBalances(2026).getOrDefault("1101", Money.ZERO);
+        // Blank no_hp or tempat_tinggal must be rejected on registration
+        assertThrows(DomainException.class, () -> membershipService.registerMember(new RegisterMemberCmd(
+                901, 901, "Budi Uji", "", "Denpasar", LocalDate.of(2026, 3, 10),
+                Money.of(100_000), Money.ZERO, Money.ZERO, Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), ""
+        ), "bendahara"));
+        assertThrows(DomainException.class, () -> membershipService.registerMember(new RegisterMemberCmd(
+                901, 901, "Budi Uji", "081234567890", "  ", LocalDate.of(2026, 3, 10),
+                Money.of(100_000), Money.ZERO, Money.ZERO, Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), ""
+        ), "bendahara"));
+
         MemberActionResult reg = membershipService.registerMember(new RegisterMemberCmd(
-                901, 901, "Budi Uji", LocalDate.of(2026, 3, 10),
+                901, 901, "Budi Uji", " 081234567890 ", " Jl. Raya Puputan No. 10, Denpasar ", LocalDate.of(2026, 3, 10),
                 Money.of(100_000), Money.of(15_000), Money.of(15_000), Money.of(500_000),
                 AccountCode.KAS_TUNAI.code(), "Uji registrasi"
         ), "bendahara");
 
         Member m1 = reg.member();
         assertEquals("BUDI UJI", m1.nama());
+        assertEquals("081234567890", m1.noHp());
+        assertEquals("Jl. Raya Puputan No. 10, Denpasar", m1.tempatTinggal());
         assertEquals(Money.of(630_000), m1.savings().totalAll());
         Money kasAfterReg = accountingService.getAccountBalances(2026).getOrDefault("1101", Money.ZERO);
         assertEquals(kasBefore.plus(Money.of(630_000)), kasAfterReg);
@@ -56,14 +70,19 @@ class MemberFlowTest {
 
         // 2. Duplicate no_anggota rejected
         assertThrows(DomainException.class, () -> membershipService.registerMember(new RegisterMemberCmd(
-                901, 902, "Duplikat", LocalDate.of(2026, 3, 10),
+                901, 902, "Duplikat", "081200000000", "Denpasar", LocalDate.of(2026, 3, 10),
                 Money.of(100_000), Money.ZERO, Money.ZERO, Money.ZERO,
                 AccountCode.KAS_TUNAI.code(), ""
         ), "bendahara"));
 
         // 3. Edit profile
-        Member edited = membershipService.updateProfile(m1.id(), "Budi Santoso Uji", LocalDate.of(2026, 3, 1), "Alamat diperbarui");
+        Member edited = membershipService.updateProfile(
+                m1.id(), "Budi Santoso Uji", "081987654321", "Jl. Sudirman No. 5, Denpasar",
+                LocalDate.of(2026, 3, 1), "Alamat diperbarui"
+        );
         assertEquals("BUDI SANTOSO UJI", edited.nama());
+        assertEquals("081987654321", edited.noHp());
+        assertEquals("Jl. Sudirman No. 5, Denpasar", edited.tempatTinggal());
         assertEquals("Alamat diperbarui", edited.catatan());
 
         // 4. Withdraw Sukarela leaving < minSaldoSukarela (50.000) MUST fail
@@ -81,7 +100,7 @@ class MemberFlowTest {
 
         // 5. Resignation with active loan: blocked without offset, succeeds with offset
         MemberActionResult reg2 = membershipService.registerMember(new RegisterMemberCmd(
-                902, 902, "Sari Resign", LocalDate.of(2026, 3, 15),
+                902, 902, "Sari Resign", "081200000902", "Denpasar", LocalDate.of(2026, 3, 15),
                 Money.of(100_000), Money.of(2_400_000), Money.ZERO, Money.of(2_500_000),
                 AccountCode.KAS_TUNAI.code(), ""
         ), "bendahara");
@@ -103,7 +122,7 @@ class MemberFlowTest {
 
         // 6. Death claim with CRPPU loan cover + CRPJAK santunan
         MemberActionResult reg3 = membershipService.registerMember(new RegisterMemberCmd(
-                903, 903, "Made Klaim", LocalDate.of(2026, 3, 15),
+                903, 903, "Made Klaim", "081200000903", "Badung", LocalDate.of(2026, 3, 15),
                 Money.of(100_000), Money.of(2_400_000), Money.of(500_000), Money.ZERO,
                 AccountCode.KAS_TUNAI.code(), ""
         ), "bendahara");

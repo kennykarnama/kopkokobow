@@ -14,8 +14,8 @@ public interface MemberRepository {
     PageResult<Member> searchPage(String query, MemberSearchBy searchBy, MemberStatus statusFilter, int page, int pageSize);
     int nextNoAnggota();
     int nextNoUrut();
-    Long insertMemberWithSavings(int noAnggota, int noUrut, String nama, LocalDate tglGabung, String catatan, SavingsSnapshot initialSavings);
-    void updateProfile(Long memberId, String nama, LocalDate tglGabung, String catatan);
+    Long insertMemberWithSavings(int noAnggota, int noUrut, String nama, String noHp, String tempatTinggal, LocalDate tglGabung, String catatan, SavingsSnapshot initialSavings);
+    void updateProfile(Long memberId, String nama, String noHp, String tempatTinggal, LocalDate tglGabung, String catatan);
     void updateSavings(Long memberId, SavingsSnapshot updated);
     void updateStatusAndExitDate(Long memberId, MemberStatus status, LocalDate exitDate, String catatan);
     void insertInitialDues(Long memberId, int fiscalYear, int periodMonth, Money wajib, Money dauk, LocalDate paidDate, Long journalId);

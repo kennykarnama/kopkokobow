@@ -37,11 +37,15 @@ import id.kopds.kopkokobow.membership.domain.LoketReceiptSummary;
 import id.kopds.kopkokobow.membership.domain.Member;
 import id.kopds.kopkokobow.membership.domain.MemberStatus;
 import id.kopds.kopkokobow.reporting.application.DashboardSummaryQueryService.MemberSearchBy;
+import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
+import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
+import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.ui.components.LiveReceiptCard;
 import id.kopds.kopkokobow.ui.components.LiveReceiptCard.ReceiptLoanLine;
 import id.kopds.kopkokobow.ui.components.RapelMonthStrip;
+import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -53,7 +57,7 @@ import java.util.List;
 import java.util.Map;
 
 @Route(value = "loket", layout = MainLayout.class)
-@PageTitle("Loket Harian | Koperasi DS")
+@PageTitle("Loket Harian | Koperasi DHS")
 @PermitAll
 public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObserver {
 
@@ -61,6 +65,8 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
 
     private final transient MembershipService membershipService;
     private final transient LoketCollectionService loketService;
+    private final transient ThermalPrinterService thermalPrinterService;
+    private final transient PdfReportWriter pdfWriter;
     private final transient AuthenticationContext authContext;
 
     private final ComboBox<MemberSearchBy> searchBy = new ComboBox<>();
@@ -71,6 +77,7 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
     private final Div historyArea = new Div();
 
     private LoketMemberContext currentCtx;
+    private Runnable onDataChanged;
     private RapelMonthStrip rapelStrip;
     private LiveReceiptCard receiptCard;
     private DatePicker payDatePicker;
@@ -83,10 +90,14 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
     public LoketAnggotaView(
             MembershipService membershipService,
             LoketCollectionService loketService,
+            ThermalPrinterService thermalPrinterService,
+            PdfReportWriter pdfWriter,
             AuthenticationContext authContext
     ) {
         this.membershipService = membershipService;
         this.loketService = loketService;
+        this.thermalPrinterService = thermalPrinterService;
+        this.pdfWriter = pdfWriter;
         this.authContext = authContext;
 
         addClassName("kop-page");
@@ -100,19 +111,28 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         renderEmptyState();
     }
 
+    public void enableEmbeddedMode(Runnable onDataChanged) {
+        this.onDataChanged = onDataChanged;
+        removeClassName("kop-page");
+    }
+
+    public void selectMemberByNo(int noAnggota) {
+        membershipService.findByNoAnggota(noAnggota).ifPresent(m -> {
+            searchBy.setValue(MemberSearchBy.NO_ANGGOTA);
+            searchField.setValue(String.valueOf(noAnggota));
+            quickSelect.setItems(List.of(m));
+            quickSelect.setValue(m);
+            loadMember(m.id());
+        });
+    }
+
     @Override
     public void beforeEnter(BeforeEnterEvent event) {
         List<String> noParams = event.getLocation().getQueryParameters().getParameters().get("no");
         if (noParams != null && !noParams.isEmpty()) {
             String raw = noParams.getFirst().trim();
             if (raw.matches("\\d+")) {
-                membershipService.findByNoAnggota(Integer.parseInt(raw)).ifPresent(m -> {
-                    searchBy.setValue(MemberSearchBy.NO_ANGGOTA);
-                    searchField.setValue(raw);
-                    quickSelect.setItems(List.of(m));
-                    quickSelect.setValue(m);
-                    loadMember(m.id());
-                });
+                selectMemberByNo(Integer.parseInt(raw));
             }
         }
     }
@@ -499,8 +519,14 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
                     .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
 
             loadMember(currentCtx.member().id());
+            if (onDataChanged != null) {
+                onDataChanged.run();
+            }
             if (printAfter) {
-                UI.getCurrent().getPage().executeJs("setTimeout(() => window.print(), 250);");
+                ThermalReceiptData receiptData = thermalPrinterService.fromLoketReceipt(
+                        res, currentCtx.member(), currentCtx.activeLoans()
+                );
+                new ThermalReceiptDialog(receiptData, thermalPrinterService, pdfWriter).open();
             }
         } catch (DomainException ex) {
             Notification.show(ex.getMessage(), 6000, Notification.Position.TOP_CENTER)
@@ -537,11 +563,22 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
             return b;
         }).setHeader("Status").setWidth("105px").setFlexGrow(0);
         grid.addComponentColumn(r -> {
+            Button printBtn = new Button("Struk", VaadinIcon.PRINT.create(), e -> {
+                ThermalReceiptData rd = thermalPrinterService.fromLoketReceipt(r, ctx.member(), ctx.activeLoans());
+                new ThermalReceiptDialog(rd, thermalPrinterService, pdfWriter).open();
+            });
+            printBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
+            printBtn.setEnabled("POSTED".equals(r.status()));
+
             Button voidBtn = new Button("Batalkan", e -> openVoidDialog(r));
             voidBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_ERROR, ButtonVariant.LUMO_TERTIARY);
             voidBtn.setEnabled("POSTED".equals(r.status()));
-            return voidBtn;
-        }).setHeader("Aksi").setWidth("105px").setFlexGrow(0);
+
+            HorizontalLayout acts = new HorizontalLayout(printBtn, voidBtn);
+            acts.setSpacing(false);
+            acts.getStyle().set("gap", "0.2rem");
+            return acts;
+        }).setHeader("Aksi").setWidth("175px").setFlexGrow(0);
 
         grid.setItems(ctx.recentReceipts());
         card.add(title, grid);
@@ -572,6 +609,9 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
                 Notification.show("BKM " + receipt.voucherNo() + " berhasil dibatalkan.", 4500, Notification.Position.TOP_END)
                         .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
                 loadMember(currentCtx.member().id());
+                if (onDataChanged != null) {
+                    onDataChanged.run();
+                }
             } catch (DomainException ex) {
                 Notification.show(ex.getMessage(), 5000, Notification.Position.TOP_CENTER)
                         .addThemeVariants(NotificationVariant.LUMO_ERROR);
