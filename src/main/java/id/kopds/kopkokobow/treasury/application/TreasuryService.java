@@ -1,6 +1,7 @@
 package id.kopds.kopkokobow.treasury.application;
 
 import id.kopds.kopkokobow.accounting.application.AccountingService;
+import id.kopds.kopkokobow.accounting.application.TransactionAttachmentService;
 import id.kopds.kopkokobow.accounting.domain.Account;
 import id.kopds.kopkokobow.accounting.domain.AccountCode;
 import id.kopds.kopkokobow.accounting.domain.JournalEntry;
@@ -63,15 +64,18 @@ public class TreasuryService {
     private final TreasuryRepository treasuryRepository;
     private final AccountingService accountingService;
     private final PolicySettingsService policyService;
+    private final TransactionAttachmentService attachmentService;
 
     public TreasuryService(
             TreasuryRepository treasuryRepository,
             AccountingService accountingService,
-            PolicySettingsService policyService
+            PolicySettingsService policyService,
+            TransactionAttachmentService attachmentService
     ) {
         this.treasuryRepository = treasuryRepository;
         this.accountingService = accountingService;
         this.policyService = policyService;
+        this.attachmentService = attachmentService;
     }
 
     public boolean canApprove(UserRole role) {
@@ -196,6 +200,7 @@ public class TreasuryService {
                 req.nominal(), req.uraian(), actor
         );
         treasuryRepository.markApproved(req.id(), actor, posted.id());
+        attachmentService.linkExpenseAttachmentsToJournal(req.id(), posted.id());
         return treasuryRepository.findById(req.id())
                 .orElseThrow(() -> new DomainException("Gagal memuat ulang permintaan yang disetujui."));
     }

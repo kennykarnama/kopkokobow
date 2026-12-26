@@ -17,17 +17,24 @@ import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.data.value.ValueChangeMode;
 import com.vaadin.flow.server.streams.DownloadHandler;
+import id.kopds.kopkokobow.accounting.application.AuditLogService;
+import id.kopds.kopkokobow.accounting.application.TransactionAttachmentService;
+import id.kopds.kopkokobow.accounting.domain.AuditLogEntry;
+import id.kopds.kopkokobow.reporting.application.PeriodGovernanceService;
 import id.kopds.kopkokobow.reporting.application.ReportingQueryService;
+import id.kopds.kopkokobow.reporting.domain.PeriodSnapshotSummary;
 import id.kopds.kopkokobow.reporting.domain.TransactionMonitorRow;
 import id.kopds.kopkokobow.reporting.domain.TransactionMonitorRow.JournalLineDetail;
 import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
 import id.kopds.kopkokobow.reporting.infrastructure.PoiExcelReportWriter;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.shared.domain.PageResult;
+import id.kopds.kopkokobow.ui.components.AttachmentViewerDialog;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
 
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /**
@@ -47,6 +54,17 @@ public class MonitorTransaksiPanel extends VerticalLayout {
     private final transient ReportingQueryService reportingService;
     private final transient PdfReportWriter pdfWriter;
     private final transient PoiExcelReportWriter excelWriter;
+    private final transient TransactionAttachmentService attachmentService;
+    private final transient PeriodGovernanceService governanceService;
+    private final transient AuditLogService auditLogService;
+    private final boolean canEditAttachments;
+    private final String actor;
+
+    private final Button pillTx = new Button("Daftar Transaksi", VaadinIcon.LIST.create());
+    private final Button pillAudit = new Button("Riwayat Kunci, Revisi & Audit", VaadinIcon.LOCK.create());
+    private final Div txContainer = new Div();
+    private final Div auditContainer = new Div();
+    private String viewMode = "TX";
 
     private final ComboBox<Integer> yearCombo = new ComboBox<>("Tahun Buku");
     private final ComboBox<String> monthCombo = new ComboBox<>("Bulan");
@@ -58,15 +76,26 @@ public class MonitorTransaksiPanel extends VerticalLayout {
 
     private final Grid<TransactionMonitorRow> grid = new Grid<>();
     private final PaginationBar pager;
+    private Map<Long, Integer> attCounts = Map.of();
 
     public MonitorTransaksiPanel(
             ReportingQueryService reportingService,
             PdfReportWriter pdfWriter,
-            PoiExcelReportWriter excelWriter
+            PoiExcelReportWriter excelWriter,
+            TransactionAttachmentService attachmentService,
+            PeriodGovernanceService governanceService,
+            AuditLogService auditLogService,
+            boolean canEditAttachments,
+            String actor
     ) {
         this.reportingService = reportingService;
         this.pdfWriter = pdfWriter;
         this.excelWriter = excelWriter;
+        this.attachmentService = attachmentService;
+        this.governanceService = governanceService;
+        this.auditLogService = auditLogService;
+        this.canEditAttachments = canEditAttachments;
+        this.actor = actor;
 
         setPadding(false);
         setSpacing(false);
@@ -80,13 +109,85 @@ public class MonitorTransaksiPanel extends VerticalLayout {
         configureFilters();
         configureGrid();
 
+        Div pillBar = new Div(pillTx, pillAudit);
+        pillBar.addClassName("kop-pill-bar");
+        pillBar.getStyle().set("margin-bottom", "0.75rem");
+        pillTx.addClickListener(e -> { viewMode = "TX"; syncViewMode(); });
+        pillAudit.addClickListener(e -> { viewMode = "AUDIT"; syncViewMode(); });
+
+        txContainer.setWidthFull();
+        txContainer.add(buildToolbar(), grid, pager);
+        auditContainer.setWidthFull();
+
         Div card = new Div();
         card.addClassName("kop-card");
         card.setWidthFull();
-        card.add(buildToolbar(), grid, pager);
+        card.add(pillBar, txContainer, auditContainer);
         add(card);
 
-        refresh();
+        syncViewMode();
+    }
+
+    private void syncViewMode() {
+        boolean isTx = "TX".equals(viewMode);
+        pillTx.removeThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_TERTIARY);
+        pillAudit.removeThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_TERTIARY);
+        pillTx.addThemeVariants(ButtonVariant.LUMO_SMALL, isTx ? ButtonVariant.LUMO_PRIMARY : ButtonVariant.LUMO_TERTIARY);
+        pillAudit.addThemeVariants(ButtonVariant.LUMO_SMALL, !isTx ? ButtonVariant.LUMO_PRIMARY : ButtonVariant.LUMO_TERTIARY);
+        pillTx.getStyle().set("margin", "0");
+        pillAudit.getStyle().set("margin", "0");
+        txContainer.setVisible(isTx);
+        auditContainer.setVisible(!isTx);
+        if (isTx) refresh();
+        else renderAuditPanel();
+    }
+
+    private void renderAuditPanel() {
+        auditContainer.removeAll();
+        int fy = selectedYear();
+
+        Span s1Title = new Span("Riwayat Versi & Kunci Laporan Bulanan — TA " + fy);
+        s1Title.getStyle().set("font-weight", "700").set("font-size", "0.92rem").set("display", "block").set("margin-bottom", "0.4rem");
+
+        List<PeriodSnapshotSummary> snaps = governanceService.listAllSnapshots(fy);
+        Grid<PeriodSnapshotSummary> snapGrid = new Grid<>();
+        snapGrid.setWidthFull();
+        snapGrid.addThemeVariants(GridVariant.LUMO_COMPACT, GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER);
+        snapGrid.setHeight("240px");
+        snapGrid.addColumn(s -> MONTH_OPTIONS[s.periodMonth()]).setHeader("Bulan").setWidth("100px").setFlexGrow(0);
+        snapGrid.addColumn(PeriodSnapshotSummary::versionLabel).setHeader("Versi").setWidth("68px").setFlexGrow(0);
+        snapGrid.addColumn(s -> s.totalPenerimaan().formatRupiah()).setHeader("Penerimaan").setTextAlign(ColumnTextAlign.END).setWidth("135px").setFlexGrow(0);
+        snapGrid.addColumn(s -> s.totalPengeluaran().formatRupiah()).setHeader("Pengeluaran").setTextAlign(ColumnTextAlign.END).setWidth("135px").setFlexGrow(0);
+        snapGrid.addColumn(s -> s.version() == 1 ? "-" : "Masuk " + PeriodGovernanceService.formatSigned(s.deltaPenerimaan().rupiah())
+                + " | Keluar " + PeriodGovernanceService.formatSigned(s.deltaPengeluaran().rupiah()))
+                .setHeader("Delta vs Sebelumnya").setWidth("215px").setFlexGrow(0);
+        snapGrid.addColumn(PeriodSnapshotSummary::revisionReason).setHeader("Alasan / Catatan").setFlexGrow(1);
+        snapGrid.addColumn(PeriodSnapshotSummary::createdBy).setHeader("Oleh").setWidth("95px").setFlexGrow(0);
+        snapGrid.addColumn(PeriodSnapshotSummary::createdAt).setHeader("Waktu").setWidth("145px").setFlexGrow(0);
+        snapGrid.setItems(snaps);
+
+        Span s2Title = new Span("Log Audit Tidak Dapat Diubah (Kunci, Revisi, Void & Hapus Lampiran)");
+        s2Title.getStyle().set("font-weight", "700").set("font-size", "0.92rem").set("display", "block").set("margin", "1rem 0 0.4rem 0");
+
+        List<AuditLogEntry> logs = auditLogService.listRecent(150);
+        Grid<AuditLogEntry> logGrid = new Grid<>();
+        logGrid.setWidthFull();
+        logGrid.addThemeVariants(GridVariant.LUMO_COMPACT, GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER);
+        logGrid.setHeight("260px");
+        logGrid.addColumn(AuditLogEntry::createdAt).setHeader("Waktu").setWidth("145px").setFlexGrow(0);
+        logGrid.addColumn(AuditLogEntry::actor).setHeader("Pelaku").setWidth("100px").setFlexGrow(0);
+        logGrid.addColumn(e -> AuditLogService.friendlyAction(e.action())).setHeader("Aksi").setWidth("185px").setFlexGrow(0);
+        logGrid.addColumn(AuditLogEntry::entityId).setHeader("Periode / Ref").setWidth("105px").setFlexGrow(0);
+        logGrid.addColumn(AuditLogEntry::details).setHeader("Keterangan").setFlexGrow(1);
+        logGrid.setItems(logs);
+
+        if (snaps.isEmpty()) {
+            Paragraph emptyNote = new Paragraph("Belum ada bulan yang dikunci untuk TA " + fy + ". Gunakan tombol 'Cetak Bulanan' → 'Kunci & Simpan v1'.");
+            emptyNote.getStyle().set("font-size", "0.8rem").set("color", "var(--kop-muted)").set("margin", "0.3rem 0 0.5rem 0");
+            auditContainer.add(s1Title, emptyNote, snapGrid, s2Title, logGrid);
+        } else {
+            auditContainer.add(s1Title, snapGrid, s2Title, logGrid);
+        }
     }
 
     private void configureFilters() {
@@ -203,6 +304,26 @@ public class MonitorTransaksiPanel extends VerticalLayout {
             return b;
         }).setHeader("Status").setWidth("108px").setFlexGrow(0);
         grid.addComponentColumn(r -> {
+            int cnt = attCounts.getOrDefault(r.journalId(), 0);
+            if (cnt == 0 && !canEditAttachments) {
+                Span none = new Span("-");
+                none.getStyle().set("color", "var(--kop-muted)");
+                return none;
+            }
+            Button btn = new Button(
+                    cnt > 0 ? "Bukti (" + cnt + ")" : "+ Bukti",
+                    VaadinIcon.PAPERCLIP.create(),
+                    e -> new AttachmentViewerDialog(
+                            r.voucherNo(), r.journalId(), null, attachmentService, canEditAttachments, actor,
+                            () -> loadPage(pager.getCurrentPage(), pager.getPageSize())
+                    ).open()
+            );
+            btn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+            btn.addThemeVariants(cnt > 0 ? ButtonVariant.LUMO_PRIMARY : ButtonVariant.LUMO_TERTIARY);
+            btn.getStyle().set("margin", "0");
+            return btn;
+        }).setHeader("Bukti").setWidth("96px").setFlexGrow(0).setTextAlign(ColumnTextAlign.CENTER);
+        grid.addComponentColumn(r -> {
             Button btn = new Button("Detail", VaadinIcon.EYE.create(), e -> openDetailDialog(r));
             btn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
             btn.getStyle().set("margin", "0");
@@ -264,8 +385,19 @@ public class MonitorTransaksiPanel extends VerticalLayout {
         totals.add(sumRow("Total Debit = Kredit", Money.of(sumDr).formatRupiah() + " = " + Money.of(sumCr).formatRupiah()));
         body.add(totals);
 
+        int cnt = attCounts.getOrDefault(r.journalId(), 0);
+        Button attBtn = new Button(
+                cnt > 0 ? "Bukti Lampiran (" + cnt + ")" : (canEditAttachments ? "+ Tambah Bukti Lampiran" : "Bukti Lampiran (0)"),
+                VaadinIcon.PAPERCLIP.create(),
+                e -> new AttachmentViewerDialog(
+                        r.voucherNo(), r.journalId(), null, attachmentService, canEditAttachments, actor,
+                        () -> loadPage(pager.getCurrentPage(), pager.getPageSize())
+                ).open()
+        );
+        attBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        if (cnt > 0) attBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
         d.add(body);
-        d.getFooter().add(new Button("Tutup", e -> d.close()));
+        d.getFooter().add(attBtn, new Button("Tutup", e -> d.close()));
         d.open();
     }
 
@@ -284,6 +416,9 @@ public class MonitorTransaksiPanel extends VerticalLayout {
     private void loadPage(int page, int pageSize) {
         PageResult<TransactionMonitorRow> res = reportingService.searchTransactions(
                 selectedYear(), selectedMonth(), typeCombo.getValue(), statusCombo.getValue(), searchField.getValue(), page, pageSize
+        );
+        attCounts = attachmentService.countByJournalIds(
+                res.items().stream().map(TransactionMonitorRow::journalId).toList()
         );
         grid.setItems(res.items());
         pager.update(res);

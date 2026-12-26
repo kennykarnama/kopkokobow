@@ -21,6 +21,8 @@ public interface KomparadorRepository {
 
     List<KomparadorTranche> findTranches(String query, TrancheStatus statusFilter);
 
+    List<KomparadorTranche> findTranchesByMonth(int fiscalYear, int month);
+
     KomparadorSummary computeSummary();
 
     String nextTrancheCode(String lenderName, Money cicilanPokok);

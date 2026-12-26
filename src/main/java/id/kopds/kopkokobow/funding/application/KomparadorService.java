@@ -331,6 +331,10 @@ public class KomparadorService {
                 : AccountCode.KAS_TUNAI.code();
     }
 
+    public List<KomparadorTranche> listTranchesByMonth(int fiscalYear, int month) {
+        return komparadorRepository.findTranchesByMonth(fiscalYear, month);
+    }
+
     public record CreateLenderCmd(String nama, LenderType jenis, String catatan) {}
 
     public record ReceiveCapitalCmd(

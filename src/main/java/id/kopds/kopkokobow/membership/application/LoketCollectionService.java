@@ -96,7 +96,7 @@ public class LoketCollectionService {
             throw new DomainException("Nominal Simpanan Sukarela tidak boleh negatif.");
         }
 
-        record ValidatedLoanPay(ActiveLoanItem loan, Money pokok, Money bunga, Money sisaSetelah, boolean isPelunasan) {}
+        record ValidatedLoanPay(ActiveLoanItem loan, Money pokok, Money bunga, Money atb, Money sisaSetelah, boolean isPelunasan) {}
         List<ValidatedLoanPay> validLoanPays = new ArrayList<>();
         Money totalPokok = Money.ZERO;
         Money totalBunga = Money.ZERO;
@@ -108,6 +108,9 @@ public class LoketCollectionService {
                 if (pokok.isNegative() || bunga.isNegative()) {
                     throw new DomainException("Nominal angsuran tidak boleh negatif.");
                 }
+                if (lp.atbTercatat() != null && lp.atbTercatat().isNegative()) {
+                    throw new DomainException("Nominal ATB tidak boleh negatif.");
+                }
                 if (pokok.isZero() && bunga.isZero()) continue;
 
                 ActiveLoanItem loan = loketRepository.findLoanById(lp.loanId())
@@ -118,8 +121,11 @@ public class LoketCollectionService {
                 if (pokok.compareTo(loan.sisaPokok()) > 0) {
                     throw new DomainException("Pembayaran pokok melebihi sisa pokok " + loan.noPk() + " (" + loan.sisaPokok().formatRupiah() + ").");
                 }
+                Money atb = lp.atbTercatat() != null
+                        ? lp.atbTercatat()
+                        : loan.suggestedAtb(pokok, bunga, policy.metodeBunga());
                 Money sisaSetelah = loan.sisaPokok().minus(pokok);
-                validLoanPays.add(new ValidatedLoanPay(loan, pokok, bunga, sisaSetelah, sisaSetelah.isZero()));
+                validLoanPays.add(new ValidatedLoanPay(loan, pokok, bunga, atb, sisaSetelah, sisaSetelah.isZero()));
                 totalPokok = totalPokok.plus(pokok);
                 totalBunga = totalBunga.plus(bunga);
             }
@@ -174,10 +180,9 @@ public class LoketCollectionService {
             loketRepository.addSavingsDelta(member.id(), totalWajib, totalDauk, sukarela);
         }
         for (ValidatedLoanPay vp : validLoanPays) {
-            Money atb = vp.pokok().isPositive() ? vp.loan().scheduledPrincipal() : Money.ZERO;
             loketRepository.recordLoanInstallment(
                     vp.loan().loanId(), posted.id(), cmd.payDate(),
-                    vp.pokok(), vp.bunga(), atb, vp.sisaSetelah(), vp.isPelunasan()
+                    vp.pokok(), vp.bunga(), vp.atb(), vp.sisaSetelah(), vp.isPelunasan()
             );
         }
 
@@ -215,7 +220,11 @@ public class LoketCollectionService {
             List<LoketReceiptSummary> recentReceipts
     ) {}
 
-    public record LoanPaymentInput(Long loanId, Money bayarPokok, Money bayarBunga) {}
+    public record LoanPaymentInput(Long loanId, Money bayarPokok, Money bayarBunga, Money atbTercatat) {
+        public LoanPaymentInput(Long loanId, Money bayarPokok, Money bayarBunga) {
+            this(loanId, bayarPokok, bayarBunga, null);
+        }
+    }
 
     public record CollectPaymentCmd(
             Long memberId,

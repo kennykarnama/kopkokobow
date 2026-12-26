@@ -14,12 +14,16 @@ import com.vaadin.flow.router.PageTitle;
 import com.vaadin.flow.router.Route;
 import com.vaadin.flow.spring.security.AuthenticationContext;
 import id.kopds.kopkokobow.accounting.application.AccountingService;
+import id.kopds.kopkokobow.accounting.application.AuditLogService;
+import id.kopds.kopkokobow.accounting.application.TransactionAttachmentService;
 import id.kopds.kopkokobow.funding.application.KomparadorService;
 import id.kopds.kopkokobow.lending.application.LendingService;
 import id.kopds.kopkokobow.membership.application.LoketCollectionService;
 import id.kopds.kopkokobow.membership.application.MembershipService;
 import id.kopds.kopkokobow.reporting.application.DashboardSummaryQueryService;
 import id.kopds.kopkokobow.reporting.application.DashboardSummaryQueryService.DashboardKpi;
+import id.kopds.kopkokobow.reporting.application.MonthlyHandoverBundleService;
+import id.kopds.kopkokobow.reporting.application.PeriodGovernanceService;
 import id.kopds.kopkokobow.reporting.application.ReportingQueryService;
 import id.kopds.kopkokobow.reporting.application.ReportingQueryService.UnpaidCounts;
 import id.kopds.kopkokobow.reporting.application.ShuRatService;
@@ -32,6 +36,7 @@ import id.kopds.kopkokobow.settings.domain.UserRepository;
 import id.kopds.kopkokobow.settings.domain.UserRole;
 import id.kopds.kopkokobow.treasury.application.TreasuryService;
 import id.kopds.kopkokobow.ui.anggota.AnggotaView;
+import id.kopds.kopkokobow.ui.components.BundelBulananDialog;
 import id.kopds.kopkokobow.ui.kas.KasKomparadorView;
 import id.kopds.kopkokobow.ui.kontrol.KontrolHutangPanel;
 import id.kopds.kopkokobow.ui.kontrol.KontrolWajibPanel;
@@ -71,6 +76,10 @@ public class MejaKerjaView extends VerticalLayout {
     private final transient KomparadorService komparadorService;
     private final transient TreasuryService treasuryService;
     private final transient AccountingService accountingService;
+    private final transient AuditLogService auditLogService;
+    private final transient TransactionAttachmentService attachmentService;
+    private final transient MonthlyHandoverBundleService bundleService;
+    private final transient PeriodGovernanceService governanceService;
     private final transient ShuRatService shuRatService;
     private final transient ThermalPrinterService thermalPrinterService;
     private final transient PdfReportWriter pdfWriter;
@@ -91,14 +100,21 @@ public class MejaKerjaView extends VerticalLayout {
     private final Div neracaChip = new Div();
     private final Span kpiNeracaVal = new Span("✓ Seimbang");
 
-    private final Span wajibTabBadge = new Span();
-    private final Span hutangTabBadge = new Span();
+    private final Span kontrolTabBadge = new Span();
+    private final Button pillWajib = new Button();
+    private final Button pillHutang = new Button();
+    private final Button pillPinjaman = new Button("Pinjaman", VaadinIcon.HANDSHAKE.create());
+    private final Button pillAnggota = new Button("Daftar Anggota", VaadinIcon.USER_CARD.create());
+    private String kontrolMode = "WAJIB";
+    private String pinjamanAnggotaMode = "PINJAMAN";
+    private int lastWajibUnpaid = 0;
+    private int lastHutangUnpaid = 0;
 
     private final Tabs tabs = new Tabs();
     private final Div tabBody = new Div();
 
     // Tabs & lazy-mounted panels
-    private Tab tabLoket, tabWajib, tabHutang, tabPinjaman, tabAnggota, tabKas, tabMonitor, tabLaporan;
+    private Tab tabLoket, tabKontrol, tabPinjamanAnggota, tabKas, tabMonitor, tabLaporan;
     private LoketAnggotaView loketView;
     private KontrolWajibPanel wajibPanel;
     private KontrolHutangPanel hutangPanel;
@@ -118,6 +134,10 @@ public class MejaKerjaView extends VerticalLayout {
             KomparadorService komparadorService,
             TreasuryService treasuryService,
             AccountingService accountingService,
+            AuditLogService auditLogService,
+            TransactionAttachmentService attachmentService,
+            MonthlyHandoverBundleService bundleService,
+            PeriodGovernanceService governanceService,
             ShuRatService shuRatService,
             ThermalPrinterService thermalPrinterService,
             PdfReportWriter pdfWriter,
@@ -134,6 +154,10 @@ public class MejaKerjaView extends VerticalLayout {
         this.komparadorService = komparadorService;
         this.treasuryService = treasuryService;
         this.accountingService = accountingService;
+        this.auditLogService = auditLogService;
+        this.attachmentService = attachmentService;
+        this.bundleService = bundleService;
+        this.governanceService = governanceService;
         this.shuRatService = shuRatService;
         this.thermalPrinterService = thermalPrinterService;
         this.pdfWriter = pdfWriter;
@@ -160,8 +184,23 @@ public class MejaKerjaView extends VerticalLayout {
         tabs.addClassName("no-print");
         tabBody.setWidthFull();
 
-        wajibTabBadge.addClassName("kop-tab-badge-err");
-        hutangTabBadge.addClassName("kop-tab-badge-err");
+        kontrolTabBadge.addClassName("kop-tab-badge-err");
+        pillWajib.addClickListener(e -> {
+            kontrolMode = "WAJIB";
+            showKontrolSubPanel(false);
+        });
+        pillHutang.addClickListener(e -> {
+            kontrolMode = "HUTANG";
+            showKontrolSubPanel(false);
+        });
+        pillPinjaman.addClickListener(e -> {
+            pinjamanAnggotaMode = "PINJAMAN";
+            showPinjamanAnggotaSubPanel();
+        });
+        pillAnggota.addClickListener(e -> {
+            pinjamanAnggotaMode = "ANGGOTA";
+            showPinjamanAnggotaSubPanel();
+        });
 
         if (monitorOnly) {
             setupSekretarisTabs();
@@ -213,8 +252,9 @@ public class MejaKerjaView extends VerticalLayout {
         wajibChip.add(wLbl, kpiWajibVal);
         wajibChip.getElement().setAttribute("title", "Klik untuk melihat anggota yang belum bayar Simpanan Wajib");
         wajibChip.addClickListener(e -> {
-            tabs.setSelectedTab(tabWajib);
-            showTab(tabWajib, true);
+            kontrolMode = "WAJIB";
+            tabs.setSelectedTab(tabKontrol);
+            showTab(tabKontrol, true);
         });
 
         // 3. Kontrol Hutang unpaid shortcut chip
@@ -225,8 +265,9 @@ public class MejaKerjaView extends VerticalLayout {
         hutangChip.add(hLbl, kpiHutangVal);
         hutangChip.getElement().setAttribute("title", "Klik untuk melihat peminjam yang belum bayar angsuran");
         hutangChip.addClickListener(e -> {
-            tabs.setSelectedTab(tabHutang);
-            showTab(tabHutang, true);
+            kontrolMode = "HUTANG";
+            tabs.setSelectedTab(tabKontrol);
+            showTab(tabKontrol, true);
         });
 
         // 4. Neraca status chip (pushed right on wide screens)
@@ -237,29 +278,37 @@ public class MejaKerjaView extends VerticalLayout {
         kpiNeracaVal.addClassName("kop-summary-chip-val");
         neracaChip.add(nLbl, kpiNeracaVal);
 
-        bar.add(kasChip, wajibChip, hutangChip, neracaChip);
+        // 5. Prominent 2-click monthly handover print button
+        Button cetakBulananBtn = new Button("Cetak Bulanan", VaadinIcon.PRINT.create(),
+                e -> new BundelBulananDialog(
+                        bundleService, reportingService, governanceService, !monitorOnly, currentActor(),
+                        FISCAL_YEAR, refMonth
+                ).open());
+        cetakBulananBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_SMALL);
+        cetakBulananBtn.addClassName("no-print");
+        cetakBulananBtn.getStyle().set("margin", "0");
+        cetakBulananBtn.getElement().setAttribute("title", "Cetak Cover & Bundel Laporan Bulanan (PDF)");
+
+        bar.add(kasChip, wajibChip, hutangChip, neracaChip, cetakBulananBtn);
         return bar;
     }
 
     private void setupBendaharaTabs() {
         tabLoket = new Tab(VaadinIcon.MONEY_DEPOSIT.create(), new Span("Loket Bayar"));
-        tabWajib = new Tab(VaadinIcon.CHECK_SQUARE_O.create(), new Span("Kontrol Wajib"), wajibTabBadge);
-        tabHutang = new Tab(VaadinIcon.CALENDAR_CLOCK.create(), new Span("Kontrol Hutang"), hutangTabBadge);
-        tabPinjaman = new Tab(VaadinIcon.HANDSHAKE.create(), new Span("Pinjaman"));
-        tabAnggota = new Tab(VaadinIcon.USER_CARD.create(), new Span("Anggota"));
-        tabKas = new Tab(VaadinIcon.WALLET.create(), new Span("Pihak Ketiga & Kas"));
+        tabKontrol = new Tab(VaadinIcon.CHECK_SQUARE_O.create(), new Span("Kontrol Belum Bayar"), kontrolTabBadge);
+        tabPinjamanAnggota = new Tab(VaadinIcon.USERS.create(), new Span("Pinjaman & Anggota"));
+        tabKas = new Tab(VaadinIcon.WALLET.create(), new Span("Kas, Biaya & Pihak Ke-3"));
 
-        tabs.add(tabLoket, tabWajib, tabHutang, tabPinjaman, tabAnggota, tabKas);
+        tabs.add(tabLoket, tabKontrol, tabPinjamanAnggota, tabKas);
         tabs.setSelectedTab(tabLoket);
     }
 
     private void setupSekretarisTabs() {
         tabMonitor = new Tab(VaadinIcon.EYE.create(), new Span("Monitor Transaksi"));
-        tabWajib = new Tab(VaadinIcon.CHECK_SQUARE_O.create(), new Span("Kontrol Wajib"), wajibTabBadge);
-        tabHutang = new Tab(VaadinIcon.CALENDAR_CLOCK.create(), new Span("Kontrol Hutang"), hutangTabBadge);
-        tabLaporan = new Tab(VaadinIcon.FILE_TEXT_O.create(), new Span("Laporan & Cetak"));
+        tabKontrol = new Tab(VaadinIcon.CHECK_SQUARE_O.create(), new Span("Kontrol Belum Bayar"), kontrolTabBadge);
+        tabLaporan = new Tab(VaadinIcon.FILE_TEXT_O.create(), new Span("Laporan & Buku"));
 
-        tabs.add(tabMonitor, tabWajib, tabHutang, tabLaporan);
+        tabs.add(tabMonitor, tabKontrol, tabLaporan);
         tabs.setSelectedTab(tabMonitor);
     }
 
@@ -275,7 +324,54 @@ public class MejaKerjaView extends VerticalLayout {
                 loketView.enableEmbeddedMode(this::refreshKpisAndBadges);
             }
             tabBody.add(loketView);
-        } else if (selected == tabWajib) {
+        } else if (selected == tabKontrol) {
+            showKontrolSubPanel(filterUnpaid);
+        } else if (selected == tabPinjamanAnggota) {
+            showPinjamanAnggotaSubPanel();
+        } else if (selected == tabKas) {
+            if (kasView == null) {
+                kasView = new KasKomparadorView(
+                        komparadorService, treasuryService, policyService, userRepository, authContext, pdfWriter, attachmentService
+                );
+                kasView.enableEmbeddedMode(this::refreshKpisAndBadges);
+            } else {
+                kasView.refreshData();
+            }
+            tabBody.add(kasView);
+        } else if (selected == tabMonitor) {
+            if (monitorPanel == null) {
+                monitorPanel = new MonitorTransaksiPanel(
+                        reportingService, pdfWriter, excelWriter, attachmentService, governanceService, auditLogService,
+                        !monitorOnly, currentActor()
+                );
+            } else {
+                monitorPanel.refresh();
+            }
+            tabBody.add(monitorPanel);
+        } else if (selected == tabLaporan) {
+            if (laporanView == null) {
+                laporanView = new PembukuanLaporanView(
+                        accountingService, auditLogService, attachmentService, bundleService, governanceService,
+                        reportingService, shuRatService, excelWriter, pdfWriter, userRepository, authContext
+                );
+                laporanView.enableEmbeddedMode();
+            }
+            tabBody.add(laporanView);
+        }
+    }
+
+    private void showKontrolSubPanel(boolean filterUnpaid) {
+        tabBody.removeAll();
+        boolean isWajib = "WAJIB".equals(kontrolMode);
+        updateKontrolPillLabels();
+        stylePill(pillWajib, isWajib);
+        stylePill(pillHutang, !isWajib);
+
+        Div pillBar = new Div(pillWajib, pillHutang);
+        pillBar.addClassNames("kop-pill-bar", "no-print");
+        tabBody.add(pillBar);
+
+        if (isWajib) {
             if (wajibPanel == null) {
                 wajibPanel = new KontrolWajibPanel(
                         reportingService, policyService, pdfWriter, excelWriter,
@@ -286,11 +382,9 @@ public class MejaKerjaView extends VerticalLayout {
             } else {
                 wajibPanel.refresh();
             }
-            if (filterUnpaid) {
-                wajibPanel.filterToUnpaidRefMonth();
-            }
+            if (filterUnpaid) wajibPanel.filterToUnpaidRefMonth();
             tabBody.add(wajibPanel);
-        } else if (selected == tabHutang) {
+        } else {
             if (hutangPanel == null) {
                 hutangPanel = new KontrolHutangPanel(
                         reportingService, pdfWriter, excelWriter,
@@ -301,11 +395,22 @@ public class MejaKerjaView extends VerticalLayout {
             } else {
                 hutangPanel.refresh();
             }
-            if (filterUnpaid) {
-                hutangPanel.filterToUnpaidRefMonth();
-            }
+            if (filterUnpaid) hutangPanel.filterToUnpaidRefMonth();
             tabBody.add(hutangPanel);
-        } else if (selected == tabPinjaman) {
+        }
+    }
+
+    private void showPinjamanAnggotaSubPanel() {
+        tabBody.removeAll();
+        boolean isPinjaman = "PINJAMAN".equals(pinjamanAnggotaMode);
+        stylePill(pillPinjaman, isPinjaman);
+        stylePill(pillAnggota, !isPinjaman);
+
+        Div pillBar = new Div(pillPinjaman, pillAnggota);
+        pillBar.addClassNames("kop-pill-bar", "no-print");
+        tabBody.add(pillBar);
+
+        if (isPinjaman) {
             if (pinjamanView == null) {
                 pinjamanView = new PinjamanView(
                         lendingService, membershipService, policyService,
@@ -314,7 +419,7 @@ public class MejaKerjaView extends VerticalLayout {
                 pinjamanView.enableEmbeddedMode(this::jumpToLoketMember, this::refreshKpisAndBadges);
             }
             tabBody.add(pinjamanView);
-        } else if (selected == tabAnggota) {
+        } else {
             if (anggotaView == null) {
                 anggotaView = new AnggotaView(membershipService, policyService, authContext);
                 anggotaView.enableEmbeddedMode(
@@ -324,33 +429,22 @@ public class MejaKerjaView extends VerticalLayout {
                 );
             }
             tabBody.add(anggotaView);
-        } else if (selected == tabKas) {
-            if (kasView == null) {
-                kasView = new KasKomparadorView(
-                        komparadorService, treasuryService, policyService, userRepository, authContext, pdfWriter
-                );
-                kasView.enableEmbeddedMode(this::refreshKpisAndBadges);
-            } else {
-                kasView.refreshData();
-            }
-            tabBody.add(kasView);
-        } else if (selected == tabMonitor) {
-            if (monitorPanel == null) {
-                monitorPanel = new MonitorTransaksiPanel(reportingService, pdfWriter, excelWriter);
-            } else {
-                monitorPanel.refresh();
-            }
-            tabBody.add(monitorPanel);
-        } else if (selected == tabLaporan) {
-            if (laporanView == null) {
-                laporanView = new PembukuanLaporanView(
-                        accountingService, reportingService, shuRatService,
-                        excelWriter, pdfWriter, userRepository, authContext
-                );
-                laporanView.enableEmbeddedMode();
-            }
-            tabBody.add(laporanView);
         }
+    }
+
+    private void stylePill(Button btn, boolean active) {
+        btn.removeThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_TERTIARY);
+        btn.addThemeVariants(ButtonVariant.LUMO_SMALL, active ? ButtonVariant.LUMO_PRIMARY : ButtonVariant.LUMO_TERTIARY);
+        btn.getStyle().set("margin", "0");
+    }
+
+    private void updateKontrolPillLabels() {
+        pillWajib.setText(lastWajibUnpaid > 0
+                ? "Simpanan Wajib (" + lastWajibUnpaid + " belum)"
+                : "Simpanan Wajib (✓)");
+        pillHutang.setText(lastHutangUnpaid > 0
+                ? "Angsuran Hutang (" + lastHutangUnpaid + " belum)"
+                : "Angsuran Hutang (✓)");
     }
 
     private void jumpToLoketMember(int noAnggota) {
@@ -362,8 +456,9 @@ public class MejaKerjaView extends VerticalLayout {
     }
 
     private void jumpToPinjamanMember(int noAnggota) {
-        tabs.setSelectedTab(tabPinjaman);
-        showTab(tabPinjaman, false);
+        pinjamanAnggotaMode = "PINJAMAN";
+        tabs.setSelectedTab(tabPinjamanAnggota);
+        showPinjamanAnggotaSubPanel();
         if (pinjamanView != null) {
             pinjamanView.selectMemberByNo(noAnggota);
         }
@@ -384,25 +479,29 @@ public class MejaKerjaView extends VerticalLayout {
 
         UnpaidCounts uc = reportingService.getUnpaidCounts(FISCAL_YEAR, refMonth);
 
-        // Wajib chip & tab badge
-        int wUnpaid = uc.wajibUnpaidRefMonth();
-        kpiWajibVal.setText(wUnpaid > 0 ? wUnpaid + " belum" : "✓ Semua lunas");
-        kpiWajibVal.getStyle().set("color", wUnpaid > 0 ? "#b91c1c" : "#15803d");
-        wajibChip.setClassName(wUnpaid > 0
+        lastWajibUnpaid = uc.wajibUnpaidRefMonth();
+        kpiWajibVal.setText(lastWajibUnpaid > 0 ? lastWajibUnpaid + " belum" : "✓ Semua lunas");
+        kpiWajibVal.getStyle().set("color", lastWajibUnpaid > 0 ? "#b91c1c" : "#15803d");
+        wajibChip.setClassName(lastWajibUnpaid > 0
                 ? "kop-summary-chip kop-summary-chip-alert kop-kpi-clickable"
                 : "kop-summary-chip kop-summary-chip-ok kop-kpi-clickable");
-        wajibTabBadge.setText(String.valueOf(wUnpaid));
-        wajibTabBadge.setVisible(wUnpaid > 0);
 
-        // Hutang chip & tab badge
-        int hUnpaid = uc.hutangUnpaidRefMonth();
-        kpiHutangVal.setText(hUnpaid > 0 ? hUnpaid + " belum" : "✓ Semua lancar");
-        kpiHutangVal.getStyle().set("color", hUnpaid > 0 ? "#b91c1c" : "#15803d");
-        hutangChip.setClassName(hUnpaid > 0
+        lastHutangUnpaid = uc.hutangUnpaidRefMonth();
+        kpiHutangVal.setText(lastHutangUnpaid > 0 ? lastHutangUnpaid + " belum" : "✓ Semua lancar");
+        kpiHutangVal.getStyle().set("color", lastHutangUnpaid > 0 ? "#b91c1c" : "#15803d");
+        hutangChip.setClassName(lastHutangUnpaid > 0
                 ? "kop-summary-chip kop-summary-chip-alert kop-kpi-clickable"
                 : "kop-summary-chip kop-summary-chip-ok kop-kpi-clickable");
-        hutangTabBadge.setText(String.valueOf(hUnpaid));
-        hutangTabBadge.setVisible(hUnpaid > 0);
+
+        int totalUnpaid = lastWajibUnpaid + lastHutangUnpaid;
+        kontrolTabBadge.setText(String.valueOf(totalUnpaid));
+        kontrolTabBadge.setVisible(totalUnpaid > 0);
+        updateKontrolPillLabels();
+    }
+
+    private String currentActor() {
+        return authContext.getAuthenticatedUser(UserDetails.class)
+                .map(UserDetails::getUsername).orElse("system");
     }
 
     private UserRole currentRole() {

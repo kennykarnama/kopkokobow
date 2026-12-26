@@ -13,9 +13,11 @@ import com.lowagie.text.Rectangle;
 import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.ColumnText;
 import com.lowagie.text.pdf.PdfContentByte;
+import com.lowagie.text.pdf.PdfCopy;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfPageEventHelper;
+import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.PdfWriter;
 import com.lowagie.text.pdf.draw.DottedLineSeparator;
 import id.kopds.kopkokobow.accounting.application.AccountingService.AccountLine;
@@ -32,6 +34,10 @@ import id.kopds.kopkokobow.reporting.domain.KontrolHutangRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolIuranRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolWajibRow;
 import id.kopds.kopkokobow.reporting.domain.MonthPayStatus;
+import id.kopds.kopkokobow.reporting.domain.MonthlyAttachmentItem;
+import id.kopds.kopkokobow.reporting.domain.MonthlyBundleOptions;
+import id.kopds.kopkokobow.reporting.domain.MonthlyBundlePreview;
+import id.kopds.kopkokobow.reporting.domain.PeriodSnapshotSummary;
 import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
 import id.kopds.kopkokobow.reporting.domain.MemberShuShare;
 import id.kopds.kopkokobow.reporting.domain.NominatifSimpananRow;
@@ -156,198 +162,603 @@ public class PdfReportWriter {
     }
 
     public byte[] exportTabelaris(int fy, Integer month, boolean masuk, List<TabelarisRow> rows) {
+        return exportTabelaris(fy, month, masuk, rows, ReportingQueryService.TabelarisTotals.ZERO);
+    }
+
+    public byte[] exportTabelaris(int fy, Integer month, boolean masuk, List<TabelarisRow> rows,
+                                  ReportingQueryService.TabelarisTotals priorTotals) {
         String title = masuk ? "Tabelaris Kas Masuk" : "Tabelaris Kas Keluar";
-        String sub = "Tahun Buku " + fy + (month == null ? " • Semua Bulan" : " • Bulan " + MONTHS_SHORT[month - 1]);
+        String sub = "Tahun Buku " + fy + (month == null ? " • Semua Bulan" : " • Bulan " + MONTHS_FULL[month - 1]);
         String[] codes = masuk ? PoiExcelReportWriter.MASUK_COLS : PoiExcelReportWriter.KELUAR_COLS;
         String[] headers = masuk ? PoiExcelReportWriter.MASUK_HEADERS : PoiExcelReportWriter.KELUAR_HEADERS;
+        ReportingQueryService.TabelarisTotals safePrior = priorTotals == null
+                ? ReportingQueryService.TabelarisTotals.ZERO : priorTotals;
+        Font thFont = masuk ? F_TH_XS : FontFactory.getFont(FontFactory.HELVETICA_BOLD, 4.9f, Color.WHITE);
+        Font tdFont = masuk ? F_TD_XS : FontFactory.getFont(FontFactory.HELVETICA, 4.9f, Color.BLACK);
+        Font tdBoldFont = masuk ? FontFactory.getFont(FontFactory.HELVETICA_BOLD, 6.0f, Color.BLACK)
+                : FontFactory.getFont(FontFactory.HELVETICA_BOLD, 4.9f, Color.BLACK);
+        Font tdItalicFont = masuk ? FontFactory.getFont(FontFactory.HELVETICA_OBLIQUE, 6.0f, MUTED)
+                : FontFactory.getFont(FontFactory.HELVETICA_OBLIQUE, 4.9f, MUTED);
+        Font totFont = masuk ? F_TOTAL_XS : FontFactory.getFont(FontFactory.HELVETICA_BOLD, 5.0f, NAVY);
+        Color groupBg = new Color(241, 245, 249);
 
         return render(PageSize.A4.rotate(), title, sub, doc -> {
-            int colCount = 4 + codes.length;
+            int colCount = 5 + codes.length;
             float[] widths = new float[colCount];
             int[] aligns = new int[colCount];
             String[] hdrLabels = new String[colCount];
 
-            widths[0] = 2.0f; hdrLabels[0] = "No. Bukti"; aligns[0] = Element.ALIGN_LEFT;
-            widths[1] = 1.35f; hdrLabels[1] = "Tanggal"; aligns[1] = Element.ALIGN_LEFT;
-            widths[2] = 3.0f; hdrLabels[2] = "Uraian"; aligns[2] = Element.ALIGN_LEFT;
-            widths[3] = 1.65f; hdrLabels[3] = masuk ? "Kas/Bank Masuk" : "Kas/Bank Keluar"; aligns[3] = Element.ALIGN_RIGHT;
+            widths[0] = 0.7f; hdrLabels[0] = "No"; aligns[0] = Element.ALIGN_CENTER;
+            widths[1] = 2.8f; hdrLabels[1] = "Uraian"; aligns[1] = Element.ALIGN_LEFT;
+            widths[2] = 1.25f; hdrLabels[2] = "Tanggal"; aligns[2] = Element.ALIGN_LEFT;
+            widths[3] = 1.55f; hdrLabels[3] = masuk ? "Kas Masuk" : "Kas Keluar"; aligns[3] = Element.ALIGN_RIGHT;
+            widths[4] = 1.65f; hdrLabels[4] = masuk ? "No. Kas (M)" : "No. Kas (K)"; aligns[4] = Element.ALIGN_LEFT;
             for (int i = 0; i < codes.length; i++) {
-                widths[4 + i] = 1.25f;
-                hdrLabels[4 + i] = headers[i];
-                aligns[4 + i] = Element.ALIGN_RIGHT;
+                widths[5 + i] = 1.15f;
+                hdrLabels[5 + i] = headers[i];
+                aligns[5 + i] = Element.ALIGN_RIGHT;
             }
 
             PdfPTable table = styledTable(widths);
-            addHeaderRow(table, hdrLabels, aligns, F_TH_XS);
+            addHeaderRow(table, hdrLabels, aligns, thFont);
 
             long sumCash = 0L;
             long[] colSums = new long[codes.length];
-            int idx = 0;
+            int itemCount = 0;
             for (TabelarisRow r : rows) {
-                sumCash += r.cashAmount().rupiah();
-                String[] vals = new String[colCount];
-                vals[0] = r.voucherNo();
-                vals[1] = r.entryDate().toString();
-                vals[2] = r.description();
-                vals[3] = r.cashAmount().formatPlain();
-                for (int i = 0; i < codes.length; i++) {
-                    Money m = r.amountFor(codes[i]);
-                    colSums[i] += m.rupiah();
-                    vals[4 + i] = m.isPositive() ? m.formatPlain() : "";
+                switch (r.rowKind()) {
+                    case MONTH_HEADER -> {
+                        PdfPCell mc = new PdfPCell(new Phrase(r.description(), totFont));
+                        mc.setColspan(colCount);
+                        mc.setBackgroundColor(TOTAL_BG);
+                        mc.setHorizontalAlignment(Element.ALIGN_LEFT);
+                        mc.setPadding(4f);
+                        mc.setBorderColor(BORDER);
+                        mc.setBorderWidth(0.5f);
+                        table.addCell(mc);
+                    }
+                    case GROUP_HEADER -> {
+                        String[] vals = new String[colCount];
+                        vals[0] = r.noUrut() == null ? "" : String.valueOf(r.noUrut());
+                        vals[1] = r.description();
+                        addRowStyled(table, vals, aligns, tdBoldFont, groupBg);
+                    }
+                    case SUB_HEADER -> {
+                        String lowerSub = r.description() == null ? "" : r.description().toLowerCase(Locale.ROOT);
+                        boolean isItalicSub = "atas nama:".equals(lowerSub)
+                                || "pembayaran pokok pinjaman".equals(lowerSub)
+                                || "pembayaran bunga pinjaman".equals(lowerSub);
+                        String[] vals = new String[colCount];
+                        vals[1] = isItalicSub ? r.description() : "  " + r.description();
+                        addRowStyled(table, vals, aligns, isItalicSub ? tdItalicFont : tdBoldFont, Color.WHITE);
+                    }
+                    case ITEM -> {
+                        sumCash += r.cashAmount().rupiah();
+                        String[] vals = new String[colCount];
+                        vals[0] = r.noUrut() == null ? "" : String.valueOf(r.noUrut());
+                        vals[1] = (r.noUrut() == null ? "    " : "") + r.description();
+                        vals[2] = r.entryDate() == null ? "" : r.entryDate().format(DATE_FMT);
+                        vals[3] = r.cashAmount().formatPlain();
+                        vals[4] = r.voucherNo();
+                        for (int i = 0; i < codes.length; i++) {
+                            Money m = r.amountFor(codes[i]);
+                            colSums[i] += m.rupiah();
+                            vals[5 + i] = m.isPositive() ? m.formatPlain() : "";
+                        }
+                        addRow(table, vals, aligns, tdFont, itemCount++ % 2 == 1);
+                    }
                 }
-                addRow(table, vals, aligns, F_TD_XS, idx++ % 2 == 1);
             }
 
-            String[] totalVals = new String[colCount];
-            totalVals[0] = "TOTAL";
-            totalVals[1] = "";
-            totalVals[2] = rows.size() + " transaksi";
-            totalVals[3] = Money.of(sumCash).formatPlain();
-            for (int i = 0; i < codes.length; i++) {
-                totalVals[4 + i] = colSums[i] > 0 ? Money.of(colSums[i]).formatPlain() : "";
+            if (month != null && month >= 1 && month <= 12) {
+                String[] curVals = new String[colCount];
+                curVals[1] = "Jumlah bulan ini";
+                curVals[3] = Money.of(sumCash).formatPlain();
+                for (int i = 0; i < codes.length; i++) {
+                    curVals[5 + i] = colSums[i] > 0 ? Money.of(colSums[i]).formatPlain() : "";
+                }
+                addRowStyled(table, curVals, aligns, totFont, TOTAL_BG);
+
+                long priorCash = safePrior.cashTotal().rupiah();
+                long[] priorCols = new long[codes.length];
+                String[] prevVals = new String[colCount];
+                prevVals[1] = "Jumlah bulan lalu";
+                prevVals[3] = Money.of(priorCash).formatPlain();
+                for (int i = 0; i < codes.length; i++) {
+                    priorCols[i] = safePrior.amountFor(codes[i]).rupiah();
+                    prevVals[5 + i] = priorCols[i] > 0 ? Money.of(priorCols[i]).formatPlain() : "";
+                }
+                addRowStyled(table, prevVals, aligns, totFont, ZEBRA);
+
+                String[] ytdVals = new String[colCount];
+                ytdVals[1] = month == 12 ? "Jumlah Seluruhnya" : "Jumlah S/D Bulan " + MONTHS_FULL[month - 1];
+                ytdVals[3] = Money.of(sumCash + priorCash).formatPlain();
+                for (int i = 0; i < codes.length; i++) {
+                    long ytd = colSums[i] + priorCols[i];
+                    ytdVals[5 + i] = ytd > 0 ? Money.of(ytd).formatPlain() : "";
+                }
+                addRowStyled(table, ytdVals, aligns, totFont, TOTAL_BG);
+            } else {
+                String[] totalVals = new String[colCount];
+                totalVals[1] = "JUMLAH";
+                totalVals[3] = Money.of(sumCash).formatPlain();
+                for (int i = 0; i < codes.length; i++) {
+                    totalVals[5 + i] = colSums[i] > 0 ? Money.of(colSums[i]).formatPlain() : "";
+                }
+                addRowStyled(table, totalVals, aligns, totFont, TOTAL_BG);
             }
-            addRowStyled(table, totalVals, aligns, F_TOTAL_XS, TOTAL_BG);
             doc.add(table);
         });
     }
 
     public byte[] exportNominatifSimpanan1771V(int fy, List<NominatifSimpananRow> rows) {
-        return render(PageSize.A4.rotate(), "Nominatif Simpanan Anggota (Lampiran 1771-V)", "Tahun Buku " + fy, doc -> {
-            float[] widths = {0.8f, 1.0f, 3.6f, 1.6f, 1.6f, 1.6f, 1.7f, 1.7f, 1.9f};
-            int[] aligns = {
-                    Element.ALIGN_CENTER, Element.ALIGN_CENTER, Element.ALIGN_LEFT,
-                    Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
-                    Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT
-            };
-            String[] hdrs = {"Urut", "No. Agt", "Nama Anggota", "Pokok", "Wajib", "SWK", "Sukarela", "CRPJAK/DAUK", "Total (Rp)"};
+        return exportNominatifSimpanan1771V(fy, rows, 1);
+    }
 
-            PdfPTable table = styledTable(widths);
-            addHeaderRow(table, hdrs, aligns, F_TH);
+    public byte[] exportNominatifSimpanan1771V(int fy, List<NominatifSimpananRow> rows, int startPage) {
+        final int PAGE1_ROWS = 23;
+        final int CONT_ROWS = 22;
+        final int prevFy = fy - 1;
+        final float[] widths = {0.55f, 0.65f, 2.75f, 1.35f, 1.15f, 1.25f, 1.20f, 1.10f, 1.25f, 1.30f, 1.15f, 1.30f, 1.50f};
+        final int[] aligns = {
+                Element.ALIGN_CENTER, Element.ALIGN_CENTER, Element.ALIGN_LEFT,
+                Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
+                Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
+                Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
+                Element.ALIGN_RIGHT
+        };
 
-            long sPokok = 0, sWajib = 0, sSwk = 0, sSukarela = 0, sCrpjak = 0, sTotal = 0;
-            int idx = 0;
-            for (NominatifSimpananRow r : rows) {
-                sPokok += r.pokok().rupiah();
-                sWajib += r.wajib().rupiah();
-                sSwk += r.swk().rupiah();
-                sSukarela += r.sukarela().rupiah();
-                sCrpjak += r.crpjak().rupiah();
-                sTotal += r.total().rupiah();
-                addRow(table, new String[]{
-                        String.valueOf(r.noUrut()),
-                        String.format("%03d", r.noAnggota()),
-                        r.nama(),
-                        r.pokok().formatPlain(),
-                        r.wajib().formatPlain(),
-                        r.swk().formatPlain(),
-                        r.sukarela().formatPlain(),
-                        r.crpjak().formatPlain(),
-                        r.total().formatRupiah()
-                }, aligns, F_TD, idx++ % 2 == 1);
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document doc = new Document(PageSize.A4.rotate(), 22, 22, 20, 24);
+            PdfWriter.getInstance(doc, out);
+            doc.open();
+
+            List<List<NominatifSimpananRow>> pages = new ArrayList<>();
+            int pos = 0;
+            while (pos < rows.size() || pages.isEmpty()) {
+                int cap = pages.isEmpty() ? PAGE1_ROWS : CONT_ROWS;
+                int end = Math.min(rows.size(), pos + cap);
+                pages.add(rows.subList(pos, end));
+                pos = end;
+                if (pos >= rows.size()) break;
             }
-            addRowStyled(table, new String[]{
-                    "", "", "TOTAL (" + rows.size() + " anggota aktif)",
-                    Money.of(sPokok).formatPlain(),
-                    Money.of(sWajib).formatPlain(),
-                    Money.of(sSwk).formatPlain(),
-                    Money.of(sSukarela).formatPlain(),
-                    Money.of(sCrpjak).formatPlain(),
-                    Money.of(sTotal).formatRupiah()
-            }, aligns, F_TOTAL, TOTAL_BG);
-            doc.add(table);
-        });
+
+            long[] carried = new long[10]; // cols 3..12
+            int basePage = Math.max(1, startPage);
+            for (int p = 0; p < pages.size(); p++) {
+                if (p > 0) doc.newPage();
+                List<NominatifSimpananRow> slice = pages.get(p);
+                boolean isFirst = (p == 0);
+                boolean isLast = (p == pages.size() - 1);
+
+                // Header bar matching Lampiran Formulir 1771-V
+                PdfPTable top = new PdfPTable(new float[]{6.5f, 3.5f});
+                top.setWidthPercentage(100);
+                top.setSpacingAfter(4);
+                PdfPCell left = new PdfPCell(new Phrase("DAFTAR NOMINATIF SIMPANAN ANGGOTA TAHUN BUKU " + fy, F_TITLE));
+                left.setBorder(Rectangle.NO_BORDER);
+                top.addCell(left);
+                PdfPCell right = new PdfPCell(new Phrase("Lampiran Formulir 1771-V", F_SECTION));
+                right.setBorder(Rectangle.NO_BORDER);
+                right.setHorizontalAlignment(Element.ALIGN_RIGHT);
+                top.addCell(right);
+                doc.add(top);
+
+                PdfPTable t = new PdfPTable(widths);
+                t.setWidthPercentage(100);
+                addSimpanan1771VHeader(t, fy, prevFy);
+
+                if (!isFirst) {
+                    addSimpananTotalRow(t, "Jumlah pindahan ...", carried, aligns, ZEBRA);
+                }
+
+                long[] pageSums = new long[10];
+                int rIdx = 0;
+                for (NominatifSimpananRow r : slice) {
+                    long[] vals = {
+                            r.crpjak().rupiah(), r.pokok().rupiah(), r.wajib().rupiah(),
+                            r.swkPrev().rupiah(), r.swkFy().rupiah(), r.swk().rupiah(),
+                            r.sukarelaPrev().rupiah(), r.sukarelaFy().rupiah(), r.sukarela().rupiah(),
+                            r.total().rupiah()
+                    };
+                    for (int i = 0; i < 10; i++) pageSums[i] += vals[i];
+                    String[] rowStr = new String[13];
+                    rowStr[0] = String.valueOf(r.noUrut());
+                    rowStr[1] = String.valueOf(r.noAnggota());
+                    rowStr[2] = r.nama();
+                    for (int i = 0; i < 10; i++) {
+                        rowStr[3 + i] = vals[i] != 0 ? Money.of(vals[i]).formatPlain() : "";
+                    }
+                    addRow(t, rowStr, aligns, F_TD_XS, rIdx++ % 2 == 1);
+                }
+
+                addSimpananTotalRow(t, "Jumlah lembar ...", pageSums, aligns, ZEBRA);
+                for (int i = 0; i < 10; i++) carried[i] += pageSums[i];
+                if (isLast) {
+                    addSimpananTotalRow(t, "Jumlah Seluruhnya", carried, aligns, TOTAL_BG);
+                }
+                doc.add(t);
+
+                Paragraph pg = new Paragraph("Halaman: " + (basePage + p), F_FOOTER);
+                pg.setAlignment(Element.ALIGN_RIGHT);
+                pg.setSpacingBefore(4);
+                doc.add(pg);
+            }
+
+            doc.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new DomainException("Gagal membuat PDF Nominatif Simpanan: " + e.getMessage());
+        }
+    }
+
+    private void addSimpanan1771VHeader(PdfPTable t, int fy, int prevFy) {
+        addMergedHdrCell(t, "NO", 2, 1);
+        addMergedHdrCell(t, "N A M A", 1, 4);
+        addMergedHdrCell(t, "CRPJAK", 1, 3);
+        addMergedHdrCell(t, "SIMPANAN", 8, 1);
+        addMergedHdrCell(t, "Jumlah Simpanan Seluruhnya (5+6+9+12)", 1, 3);
+
+        addMergedHdrCell(t, "URT", 1, 3);
+        addMergedHdrCell(t, "AGT", 1, 3);
+        addMergedHdrCell(t, "POKOK", 1, 2);
+        addMergedHdrCell(t, "WAJIB", 1, 2);
+        addMergedHdrCell(t, "WAJIB KHUSUS", 3, 1);
+        addMergedHdrCell(t, "SUKARELA", 3, 1);
+
+        addMergedHdrCell(t, String.valueOf(prevFy), 1, 1);
+        addMergedHdrCell(t, String.valueOf(fy), 1, 1);
+        addMergedHdrCell(t, fy + " (7+8)", 1, 1);
+        addMergedHdrCell(t, String.valueOf(prevFy), 1, 1);
+        addMergedHdrCell(t, String.valueOf(fy), 1, 1);
+        addMergedHdrCell(t, fy + " (10+11)", 1, 1);
+
+        for (int c = 3; c < 13; c++) addMergedHdrCell(t, "Rp", 1, 1);
+        for (int c = 0; c < 13; c++) addMergedHdrCell(t, String.valueOf(c + 1), 1, 1);
+    }
+
+    private void addSimpananTotalRow(PdfPTable t, String label, long[] sums, int[] aligns, Color bg) {
+        PdfPCell lbl = new PdfPCell(new Phrase(label, F_TOTAL_XS));
+        lbl.setColspan(3);
+        lbl.setBackgroundColor(bg);
+        lbl.setHorizontalAlignment(Element.ALIGN_LEFT);
+        lbl.setPadding(3f);
+        lbl.setBorderColor(BORDER);
+        lbl.setBorderWidth(0.4f);
+        t.addCell(lbl);
+        for (int i = 0; i < 10; i++) {
+            addMarkerCell(t, sums[i] != 0 ? Money.of(sums[i]).formatPlain() : "-", F_TOTAL_XS, bg, aligns[3 + i]);
+        }
     }
 
     public byte[] exportNominatifUtang(int fy, List<NominatifUtangRow> rows) {
-        return render(PageSize.A4.rotate(), "Nominatif Utang / Pinjaman Anggota", "Tahun Buku " + fy, doc -> {
-            float[] widths = {1.9f, 0.9f, 3.0f, 0.85f, 1.6f, 1.5f, 1.5f, 1.8f, 1.2f};
-            int[] aligns = {
-                    Element.ALIGN_LEFT, Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_CENTER,
-                    Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_CENTER
-            };
-            String[] hdrs = {"No. PK", "No. Agt", "Nama Peminjam", "Tenor", "Pokok Awal", "Byr Pokok", "Byr Bunga", "Sisa Pokok (Rp)", "Status"};
+        return exportNominatifUtang(fy, rows, 1);
+    }
 
-            PdfPTable table = styledTable(widths);
-            addHeaderRow(table, hdrs, aligns, F_TH);
+    public byte[] exportNominatifUtang(int fy, List<NominatifUtangRow> rows, int startPage) {
+        final int ROWS_PER_PAGE = 22;
+        final int prevFy = fy - 1;
+        final float[] widths = {0.55f, 0.65f, 2.7f, 0.55f, 1.45f, 1.15f, 0.85f, 1.45f, 1.35f, 1.25f, 1.25f, 1.45f};
+        final int[] aligns = {
+                Element.ALIGN_CENTER, Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_CENTER,
+                Element.ALIGN_RIGHT, Element.ALIGN_CENTER, Element.ALIGN_CENTER, Element.ALIGN_RIGHT,
+                Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT
+        };
 
-            long sAwal = 0, sBPokok = 0, sBBunga = 0, sSisa = 0;
-            int idx = 0;
-            for (NominatifUtangRow r : rows) {
-                sAwal += r.pokokAwal().rupiah();
-                sBPokok += r.bayarPokokTahunIni().rupiah();
-                sBBunga += r.bayarBungaTahunIni().rupiah();
-                sSisa += r.sisaPokok().rupiah();
-                addRow(table, new String[]{
-                        r.noPk(),
-                        String.format("%03d", r.noAnggota()),
-                        r.nama(),
-                        r.tenorBulan() + "X",
-                        r.pokokAwal().formatPlain(),
-                        r.bayarPokokTahunIni().formatPlain(),
-                        r.bayarBungaTahunIni().formatPlain(),
-                        r.sisaPokok().formatRupiah(),
-                        r.status()
-                }, aligns, F_TD, idx++ % 2 == 1);
+        List<NominatifUtangRow> carryoverRows = rows.stream().filter(NominatifUtangRow::carryover).toList();
+        List<NominatifUtangRow> newYearRows = rows.stream().filter(r -> !r.carryover()).toList();
+        DateTimeFormatter dFmt = DateTimeFormatter.ofPattern("dd-MMM-yy", Locale.ENGLISH);
+
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document doc = new Document(PageSize.A4.rotate(), 22, 22, 20, 24);
+            PdfWriter.getInstance(doc, out);
+            doc.open();
+
+            int[] pageCounter = {Math.max(1, startPage)};
+            boolean hasCarryover = !carryoverRows.isEmpty();
+            boolean hasNewYear = !newYearRows.isEmpty() || !hasCarryover;
+            long[] carrySums = new long[6];
+            long[] newSums = new long[6];
+
+            if (hasCarryover) {
+                carrySums = renderUtangSectionPdf(
+                        doc,
+                        "11. Daftar Nominatif Utang Anggota Koperasi Dana Hidup Sejahtera per 31 Desember " + prevFy
+                                + " yang dibayar langsung oleh peminjam dari Januari s/d Desember " + fy,
+                        "Jumlah sisa hutang anggota tahun buku " + prevFy,
+                        carryoverRows, true, fy, prevFy, widths, aligns, dFmt, ROWS_PER_PAGE, pageCounter, true
+                );
             }
-            addRowStyled(table, new String[]{
-                    "TOTAL", "", rows.size() + " PK", "",
-                    Money.of(sAwal).formatPlain(),
-                    Money.of(sBPokok).formatPlain(),
-                    Money.of(sBBunga).formatPlain(),
-                    Money.of(sSisa).formatRupiah(),
-                    ""
-            }, aligns, F_TOTAL, TOTAL_BG);
-            doc.add(table);
-        });
+            if (hasNewYear) {
+                newSums = renderUtangSectionPdf(
+                        doc,
+                        "11. Daftar Nominatif Utang Anggota Koperasi Dana Hidup Sejahtera pencairan Januari - Desember " + fy,
+                        "Jumlah seluruhnya pencairan thn buku " + fy,
+                        newYearRows, false, fy, prevFy, widths, aligns, dFmt, ROWS_PER_PAGE, pageCounter, !hasCarryover
+                );
+            }
+
+            // 3-line Grand Recap table only when both carryover and new-year sections exist
+            if (hasCarryover && !newYearRows.isEmpty()) {
+                PdfPTable recap = new PdfPTable(widths);
+                recap.setWidthPercentage(100);
+                recap.setSpacingBefore(8);
+                addUtangTotalRow(recap, "Jumlah seluruhnya pencairan thn buku " + fy, newSums, aligns, ZEBRA);
+                addUtangTotalRow(recap, "Jumlah sisa hutang anggota tahun buku " + prevFy, carrySums, aligns, ZEBRA);
+                long[] grand = new long[6];
+                for (int i = 0; i < 6; i++) grand[i] = newSums[i] + carrySums[i];
+                addUtangTotalRow(recap, "Jumlah seluruhnya Th " + prevFy + " + Th " + fy, grand, aligns, TOTAL_BG);
+                doc.add(recap);
+            }
+
+            doc.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new DomainException("Gagal membuat PDF Nominatif Utang: " + e.getMessage());
+        }
+    }
+
+    private long[] renderUtangSectionPdf(
+            Document doc, String title, String finalLabel, List<NominatifUtangRow> sectionRows,
+            boolean isCarryover, int fy, int prevFy, float[] widths, int[] aligns,
+            DateTimeFormatter dFmt, int rowsPerPage, int[] pageCounter, boolean firstSection
+    ) throws Exception {
+        long[] carried = new long[6]; // [pokokAwal, sisaAwal, byrPokok, byrBunga, byrAtb, sisaAkhir]
+        List<List<NominatifUtangRow>> pages = new ArrayList<>();
+        int pos = 0;
+        while (pos < sectionRows.size() || pages.isEmpty()) {
+            int end = Math.min(sectionRows.size(), pos + rowsPerPage);
+            pages.add(sectionRows.subList(pos, end));
+            pos = end;
+            if (pos >= sectionRows.size()) break;
+        }
+        for (int p = 0; p < pages.size(); p++) {
+            if (!firstSection || p > 0) doc.newPage();
+            Paragraph hdr = new Paragraph(title, F_TITLE);
+            hdr.setSpacingAfter(4);
+            doc.add(hdr);
+
+            PdfPTable t = new PdfPTable(widths);
+            t.setWidthPercentage(100);
+            addUtangHeader(t, fy, prevFy);
+
+            if (p > 0) {
+                addUtangTotalRow(t, "Jumlah pindahan ...", carried, aligns, ZEBRA);
+            }
+
+            long[] pageSums = new long[6];
+            int idx = 0;
+            for (NominatifUtangRow r : pages.get(p)) {
+                long sisaAwal = isCarryover ? r.sisaPokokAwalTahun().rupiah() : 0L;
+                long[] vals = {
+                        r.pokokAwal().rupiah(), sisaAwal,
+                        r.bayarPokokTahunIni().rupiah(), r.bayarBungaTahunIni().rupiah(),
+                        r.bayarAtbTahunIni().rupiah(), r.sisaPokok().rupiah()
+                };
+                for (int i = 0; i < 6; i++) pageSums[i] += vals[i];
+                addRow(t, new String[]{
+                        String.valueOf(r.noUrut()),
+                        String.valueOf(r.noAnggota()),
+                        r.nama(),
+                        r.pkMarker() == null ? "" : r.pkMarker(),
+                        Money.of(vals[0]).formatPlain(),
+                        r.tglRealisasi() == null ? "" : r.tglRealisasi().format(dFmt),
+                        r.tenorBulan() + " X",
+                        isCarryover && vals[1] != 0 ? Money.of(vals[1]).formatPlain() : "",
+                        vals[2] != 0 ? Money.of(vals[2]).formatPlain() : "",
+                        vals[3] != 0 ? Money.of(vals[3]).formatPlain() : "",
+                        vals[4] != 0 ? Money.of(vals[4]).formatPlain() : "",
+                        Money.of(vals[5]).formatPlain()
+                }, aligns, F_TD_XS, idx++ % 2 == 1);
+            }
+
+            boolean isLast = (p == pages.size() - 1);
+            addUtangTotalRow(t, "Jumlah lembar ...", pageSums, aligns, ZEBRA);
+            for (int i = 0; i < 6; i++) carried[i] += pageSums[i];
+            if (isLast) {
+                addUtangTotalRow(t, finalLabel, carried, aligns, TOTAL_BG);
+            }
+            doc.add(t);
+
+            Paragraph pg = new Paragraph("Halaman: " + pageCounter[0]++, F_FOOTER);
+            pg.setAlignment(Element.ALIGN_RIGHT);
+            pg.setSpacingBefore(4);
+            doc.add(pg);
+        }
+        return carried;
+    }
+
+    private void addUtangHeader(PdfPTable t, int fy, int prevFy) {
+        addMergedHdrCell(t, "No", 2, 2);
+        addMergedHdrCell(t, "Nama", 1, 3);
+        addMergedHdrCell(t, "PK", 1, 3);
+        addMergedHdrCell(t, "Pokok Pinjaman Awal", 1, 3);
+        addMergedHdrCell(t, "Th. Realisasi", 1, 3);
+        addMergedHdrCell(t, "JK. Waktu", 1, 3);
+        addMergedHdrCell(t, "Sisa Pinjaman Desember " + prevFy, 1, 3);
+        addMergedHdrCell(t, "Terbayar Pada Tahun Buku " + fy, 3, 1);
+        addMergedHdrCell(t, "Sisa Pinjaman Desember " + fy, 1, 3);
+
+        addMergedHdrCell(t, "Pokok", 1, 1);
+        addMergedHdrCell(t, "Bunga", 1, 1);
+        addMergedHdrCell(t, "ATB", 1, 1);
+
+        addMergedHdrCell(t, "Urt", 1, 1);
+        addMergedHdrCell(t, "Agt", 1, 1);
+        addMergedHdrCell(t, "(Rp)", 1, 1);
+        addMergedHdrCell(t, "(Rp)", 1, 1);
+        addMergedHdrCell(t, "(Rp)", 1, 1);
+
+        for (int c = 0; c < 12; c++) addMergedHdrCell(t, String.valueOf(c + 1), 1, 1);
+    }
+
+    private void addUtangTotalRow(PdfPTable t, String label, long[] sums, int[] aligns, Color bg) {
+        PdfPCell lbl = new PdfPCell(new Phrase(label, F_TOTAL_XS));
+        lbl.setColspan(4);
+        lbl.setBackgroundColor(bg);
+        lbl.setHorizontalAlignment(Element.ALIGN_LEFT);
+        lbl.setPadding(3f);
+        lbl.setBorderColor(BORDER);
+        lbl.setBorderWidth(0.4f);
+        t.addCell(lbl);
+        addMarkerCell(t, Money.of(sums[0]).formatPlain(), F_TOTAL_XS, bg, aligns[4]);
+        addMarkerCell(t, "", F_TOTAL_XS, bg, aligns[5]);
+        addMarkerCell(t, "", F_TOTAL_XS, bg, aligns[6]);
+        addMarkerCell(t, sums[1] != 0 ? Money.of(sums[1]).formatPlain() : "-", F_TOTAL_XS, bg, aligns[7]);
+        addMarkerCell(t, sums[2] != 0 ? Money.of(sums[2]).formatPlain() : "-", F_TOTAL_XS, bg, aligns[8]);
+        addMarkerCell(t, sums[3] != 0 ? Money.of(sums[3]).formatPlain() : "-", F_TOTAL_XS, bg, aligns[9]);
+        addMarkerCell(t, sums[4] != 0 ? Money.of(sums[4]).formatPlain() : "-", F_TOTAL_XS, bg, aligns[10]);
+        addMarkerCell(t, Money.of(sums[5]).formatPlain(), F_TOTAL_XS, bg, aligns[11]);
+    }
+
+    private void addMergedHdrCell(PdfPTable t, String text, int colspan, int rowspan) {
+        PdfPCell c = new PdfPCell(new Phrase(text, F_TH_XS));
+        c.setColspan(colspan);
+        c.setRowspan(rowspan);
+        c.setBackgroundColor(NAVY);
+        c.setHorizontalAlignment(Element.ALIGN_CENTER);
+        c.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        c.setPadding(2.8f);
+        c.setBorderColor(Color.WHITE);
+        c.setBorderWidth(0.4f);
+        t.addCell(c);
     }
 
     public byte[] exportKontrolIuran12Bulan(int fy, List<KontrolIuranRow> rows) {
-        return render(PageSize.A4.rotate(), "Kontrol Iuran Wajib & APJAK — 12 Bulan", "Tahun Buku " + fy, doc -> {
-            float[] widths = new float[16];
-            int[] aligns = new int[16];
-            String[] hdrs = new String[16];
-            widths[0] = 0.75f; hdrs[0] = "No."; aligns[0] = Element.ALIGN_CENTER;
-            widths[1] = 2.8f; hdrs[1] = "Nama Anggota"; aligns[1] = Element.ALIGN_LEFT;
-            for (int m = 0; m < 12; m++) {
-                widths[2 + m] = 1.0f;
-                hdrs[2 + m] = MONTHS_SHORT[m];
-                aligns[2 + m] = Element.ALIGN_RIGHT;
+        final int ROWS_PER_PAGE = 22;
+        final float[] widths = {
+                0.55f, 0.65f, 2.75f,
+                1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+                1.35f
+        };
+        final int[] aligns = new int[16];
+        aligns[0] = Element.ALIGN_CENTER;
+        aligns[1] = Element.ALIGN_CENTER;
+        aligns[2] = Element.ALIGN_LEFT;
+        for (int c = 3; c < 16; c++) aligns[c] = Element.ALIGN_RIGHT;
+
+        final Font fTitle = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9.5f, Color.BLACK);
+        final Font fTd = FontFactory.getFont(FontFactory.HELVETICA, 6.2f, Color.BLACK);
+        final Font fTot = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 6.2f, NAVY);
+
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document doc = new Document(PageSize.A4.rotate(), 22, 22, 20, 24);
+            PdfWriter.getInstance(doc, out);
+            doc.open();
+
+            List<List<KontrolIuranRow>> pages = new ArrayList<>();
+            int pos = 0;
+            while (pos < rows.size() || pages.isEmpty()) {
+                int end = Math.min(rows.size(), pos + ROWS_PER_PAGE);
+                pages.add(rows.subList(pos, end));
+                pos = end;
+                if (pos >= rows.size()) break;
             }
-            widths[14] = 0.75f; hdrs[14] = "Bln"; aligns[14] = Element.ALIGN_CENTER;
-            widths[15] = 1.55f; hdrs[15] = "Total (Rp)"; aligns[15] = Element.ALIGN_RIGHT;
 
-            PdfPTable table = styledTable(widths);
-            addHeaderRow(table, hdrs, aligns, F_TH_XS);
+            long[] carriedMonths = new long[12];
+            long carriedGrand = 0L;
+            String[] monthsExcel = {"Januari", "Pebruari", "Maret", "April", "Mei", "Juni",
+                    "Juli", "Agustus", "September", "Oktober", "Nopember", "Desember"};
 
-            long[] monthSums = new long[12];
-            long grandTotal = 0L;
-            int idx = 0;
-            for (KontrolIuranRow r : rows) {
-                grandTotal += r.totalSetahun().rupiah();
-                String[] vals = new String[16];
-                vals[0] = String.format("%03d", r.noAnggota());
-                vals[1] = r.nama();
+            for (int p = 0; p < pages.size(); p++) {
+                if (p > 0) doc.newPage();
+                boolean isFirst = (p == 0);
+                boolean isLast = (p == pages.size() - 1);
+                List<KontrolIuranRow> slice = pages.get(p);
+
+                Paragraph title = new Paragraph(
+                        "KONTROL PEMBAYARAN SIMPANAN WAJIB DAN APJAK ANGGOTA KOPERASI DANA HIDUP SEJAHTERA TAHUN BUKU " + fy,
+                        fTitle
+                );
+                title.setAlignment(Element.ALIGN_CENTER);
+                title.setSpacingAfter(6);
+                doc.add(title);
+
+                PdfPTable table = new PdfPTable(widths);
+                table.setWidthPercentage(100);
+
+                // Row 1 grouped headers
+                addMergedHdrCell(table, "Nomor", 2, 1);
+                addMergedHdrCell(table, "Nama", 1, 3);
+                addMergedHdrCell(table, "BULAN PEMBAYARAN", 12, 1);
+                addMergedHdrCell(table, "Jumlah", 1, 2);
+
+                // Row 2 sub-headers
+                addMergedHdrCell(table, "Urt", 1, 2);
+                addMergedHdrCell(table, "Aggt", 1, 2);
                 for (int m = 0; m < 12; m++) {
-                    long v = r.monthlyTotals()[m];
-                    monthSums[m] += v;
-                    vals[2 + m] = v > 0 ? Money.of(v).formatPlain() : "-";
+                    addMergedHdrCell(table, monthsExcel[m], 1, 1);
                 }
-                vals[14] = r.paidMonthsCount() + "/12";
-                vals[15] = r.totalSetahun().formatRupiah();
-                addRow(table, vals, aligns, F_TD_XS, idx++ % 2 == 1);
+
+                // Row 3 units
+                for (int m = 0; m < 13; m++) {
+                    addMergedHdrCell(table, "(Rp)", 1, 1);
+                }
+
+                // Row 4 column numbers 1..16
+                for (int c = 1; c <= 16; c++) {
+                    addMergedHdrCell(table, String.valueOf(c), 1, 1);
+                }
+
+                if (!isFirst) {
+                    addKontrolIuran16TotalRow(table, "Jumlah pindahan ...", carriedMonths, carriedGrand, aligns, ZEBRA, fTot);
+                }
+
+                long[] pageMonths = new long[12];
+                long pageGrand = 0L;
+                int idx = 0;
+                for (KontrolIuranRow r : slice) {
+                    long rowSum = 0L;
+                    String[] vals = new String[16];
+                    vals[0] = String.format("%02d", r.noUrut());
+                    vals[1] = String.format("%02d", r.noAnggota());
+                    vals[2] = r.nama();
+                    for (int m = 0; m < 12; m++) {
+                        long mv = r.monthlyTotals()[m];
+                        pageMonths[m] += mv;
+                        rowSum += mv;
+                        vals[3 + m] = mv > 0 ? Money.of(mv).formatPlain() : "";
+                    }
+                    pageGrand += rowSum;
+                    vals[15] = rowSum > 0 ? Money.of(rowSum).formatPlain() : "";
+                    addRow(table, vals, aligns, fTd, idx++ % 2 == 1);
+                }
+
+                addKontrolIuran16TotalRow(table, "Jumlah lembar ...", pageMonths, pageGrand, aligns, ZEBRA, fTot);
+                for (int m = 0; m < 12; m++) carriedMonths[m] += pageMonths[m];
+                carriedGrand += pageGrand;
+                if (isLast) {
+                    addKontrolIuran16TotalRow(table, "Jumlah Seluruhnya", carriedMonths, carriedGrand, aligns, TOTAL_BG, fTot);
+                }
+                doc.add(table);
+
+                Paragraph pg = new Paragraph("Halaman " + (p + 1), F_FOOTER);
+                pg.setAlignment(Element.ALIGN_RIGHT);
+                pg.setSpacingBefore(4);
+                doc.add(pg);
             }
 
-            String[] totalVals = new String[16];
-            totalVals[0] = "";
-            totalVals[1] = "TOTAL (" + rows.size() + " anggota)";
-            for (int m = 0; m < 12; m++) {
-                totalVals[2 + m] = monthSums[m] > 0 ? Money.of(monthSums[m]).formatPlain() : "-";
-            }
-            totalVals[14] = "";
-            totalVals[15] = Money.of(grandTotal).formatRupiah();
-            addRowStyled(table, totalVals, aligns, F_TOTAL_XS, TOTAL_BG);
-            doc.add(table);
-        });
+            doc.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new DomainException("Gagal membuat PDF Kontrol Iuran: " + e.getMessage());
+        }
+    }
+
+    private void addKontrolIuran16TotalRow(PdfPTable t, String label, long[] monthSums, long grandSum,
+                                           int[] aligns, Color bg, Font font) {
+        PdfPCell lbl = new PdfPCell(new Phrase(label, font));
+        lbl.setColspan(3);
+        lbl.setBackgroundColor(bg);
+        lbl.setHorizontalAlignment(Element.ALIGN_LEFT);
+        lbl.setPadding(3f);
+        lbl.setBorderColor(BORDER);
+        lbl.setBorderWidth(0.4f);
+        t.addCell(lbl);
+        for (int m = 0; m < 12; m++) {
+            addMarkerCell(t, monthSums[m] > 0 ? Money.of(monthSums[m]).formatPlain() : "-", font, bg, aligns[3 + m]);
+        }
+        addMarkerCell(t, grandSum > 0 ? Money.of(grandSum).formatPlain() : "-", font, bg, aligns[15]);
     }
 
     public byte[] exportKontrolWajib(int fy, int refMonth, String filterLabel, List<KontrolWajibRow> rows) {
@@ -568,6 +979,355 @@ public class PdfReportWriter {
             }, aligns, F_TOTAL, TOTAL_BG);
             doc.add(table);
         });
+    }
+
+    public byte[] exportMonthlyCoverPage(MonthlyBundleOptions opts, MonthlyBundlePreview preview) {
+        return exportMonthlyCoverPage(opts, preview, null);
+    }
+
+    public byte[] exportMonthlyCoverPage(
+            MonthlyBundleOptions opts,
+            MonthlyBundlePreview preview,
+            PeriodSnapshotSummary snapshot
+    ) {
+        String monthUpper = MONTHS_FULL[Math.max(1, Math.min(12, opts.month())) - 1].toUpperCase(Locale.ROOT);
+        String recipient = (opts.recipientLabel() == null || opts.recipientLabel().isBlank())
+                ? "UNTUK SEKRETARIS KSP DHS"
+                : opts.recipientLabel().trim().toUpperCase(Locale.ROOT);
+        String bendahara = (opts.namaBendahara() == null || opts.namaBendahara().isBlank())
+                ? KomparadorAgreementData.DEFAULT_BENDAHARA
+                : opts.namaBendahara().trim();
+
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document doc = new Document(PageSize.A4, 54, 54, 56, 48);
+            PdfWriter.getInstance(doc, out);
+            doc.open();
+
+            // Subtle outer frame for clean formal handover look
+            try (InputStream in = PdfReportWriter.class.getResourceAsStream("/META-INF/resources/images/koperasi-dhs-logo.png")) {
+                if (in != null) {
+                    Image logo = Image.getInstance(in.readAllBytes());
+                    logo.scaleToFit(72, 72);
+                    logo.setAlignment(Element.ALIGN_CENTER);
+                    doc.add(logo);
+                }
+            }
+
+            Paragraph pTitle = new Paragraph("LAPORAN", FontFactory.getFont(FontFactory.HELVETICA_BOLD, 28, NAVY));
+            pTitle.setAlignment(Element.ALIGN_CENTER);
+            pTitle.setSpacingBefore(18);
+            doc.add(pTitle);
+
+            Paragraph pOrg = new Paragraph("KSP. DANA HIDUP SEJAHTERA", FontFactory.getFont(FontFactory.HELVETICA_BOLD, 17, Color.BLACK));
+            pOrg.setAlignment(Element.ALIGN_CENTER);
+            pOrg.setSpacingBefore(6);
+            doc.add(pOrg);
+
+            Paragraph pPeriod = new Paragraph("BULAN : " + monthUpper + " - " + opts.fiscalYear(),
+                    FontFactory.getFont(FontFactory.HELVETICA_BOLD, 15, Color.BLACK));
+            pPeriod.setAlignment(Element.ALIGN_CENTER);
+            pPeriod.setSpacingBefore(8);
+            pPeriod.setSpacingAfter(snapshot != null && snapshot.version() > 0 ? 10 : 46);
+            doc.add(pPeriod);
+
+            if (snapshot != null && snapshot.version() > 0) {
+                boolean isRevision = snapshot.version() > 1;
+                String badgeText = isRevision
+                        ? "REVISI " + snapshot.version() + "  •  Tgl: " + snapshot.createdAt()
+                        : "ARSIP TERKUNCI v1  •  Tgl: " + snapshot.createdAt();
+                PdfPTable vBox = new PdfPTable(1);
+                vBox.setWidthPercentage(74);
+                vBox.setHorizontalAlignment(Element.ALIGN_CENTER);
+                vBox.setSpacingAfter(30);
+                PdfPCell vc = new PdfPCell();
+                vc.setHorizontalAlignment(Element.ALIGN_CENTER);
+                vc.setBackgroundColor(isRevision ? WARN_BG : TOTAL_BG);
+                vc.setBorderColor(isRevision ? WARN_FG : NAVY);
+                vc.setBorderWidth(1.0f);
+                vc.setPadding(6);
+                Paragraph bp = new Paragraph(badgeText, FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, isRevision ? WARN_FG : NAVY));
+                bp.setAlignment(Element.ALIGN_CENTER);
+                vc.addElement(bp);
+                if (snapshot.revisionReason() != null && !snapshot.revisionReason().isBlank()) {
+                    Paragraph rp = new Paragraph("Catatan: " + snapshot.revisionReason(),
+                            FontFactory.getFont(FontFactory.HELVETICA, 7.5f, isRevision ? WARN_FG : MUTED));
+                    rp.setAlignment(Element.ALIGN_CENTER);
+                    rp.setSpacingBefore(2);
+                    vc.addElement(rp);
+                }
+                vBox.addCell(vc);
+                doc.add(vBox);
+            }
+
+            // Prominent bordered recipient box (matching Bendahara's handover cover photo)
+            PdfPTable recBox = new PdfPTable(1);
+            recBox.setWidthPercentage(88);
+            recBox.setHorizontalAlignment(Element.ALIGN_CENTER);
+            PdfPCell recCell = new PdfPCell(new Phrase(recipient,
+                    FontFactory.getFont(FontFactory.HELVETICA_BOLD, 16, NAVY)));
+            recCell.setHorizontalAlignment(Element.ALIGN_CENTER);
+            recCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+            recCell.setPaddingTop(24);
+            recCell.setPaddingBottom(24);
+            recCell.setPaddingLeft(16);
+            recCell.setPaddingRight(16);
+            recCell.setBackgroundColor(ZEBRA);
+            recCell.setBorderColor(NAVY);
+            recCell.setBorderWidth(1.6f);
+            recBox.addCell(recCell);
+            doc.add(recBox);
+
+            // 1). PENERIMAAN & 2). PENGELUARAN
+            PdfPTable sumTbl = new PdfPTable(new float[]{3.8f, 0.4f, 4.8f});
+            sumTbl.setWidthPercentage(86);
+            sumTbl.setHorizontalAlignment(Element.ALIGN_CENTER);
+            sumTbl.setSpacingBefore(44);
+            Font fSum = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 14, Color.BLACK);
+            addCoverSummaryRow(sumTbl, "1). PENERIMAAN", ": Rp. " + preview.totalPenerimaan().formatPlain() + ",-", fSum);
+            addCoverSummaryRow(sumTbl, "2). PENGELUARAN", ": Rp. " + preview.totalPengeluaran().formatPlain() + ",-", fSum);
+            doc.add(sumTbl);
+
+            // Daftar Isi Bundel summary card
+            PdfPTable toc = new PdfPTable(new float[]{7.2f, 2.8f});
+            toc.setWidthPercentage(88);
+            toc.setHorizontalAlignment(Element.ALIGN_CENTER);
+            toc.setSpacingBefore(42);
+            PdfPCell tocHdr = new PdfPCell(new Phrase("DAFTAR ISI BUNDEL LAPORAN", F_TH));
+            tocHdr.setColspan(2);
+            tocHdr.setBackgroundColor(NAVY);
+            tocHdr.setPadding(6);
+            tocHdr.setBorderColor(NAVY);
+            toc.addCell(tocHdr);
+
+            addTocRow(toc, "Bukti Penerimaan Uang Kas Bulanan", opts.includeBuktiPenerimaan() ? "Terlampir" : "Tidak disertakan");
+            addTocRow(toc, "Daftar Pinjaman Uang Anggota", opts.includeDaftarPeminjam() ? preview.daftarPeminjamCount() + " peminjam" : "Tidak disertakan");
+            addTocRow(toc, "Tabelaris Buku Kas Masuk", opts.includeTabelarisMasuk() ? preview.tabelarisMasukCount() + " transaksi" : "Tidak disertakan");
+            addTocRow(toc, "Tabelaris Buku Kas Keluar", opts.includeTabelarisKeluar() ? preview.tabelarisKeluarCount() + " transaksi" : "Tidak disertakan");
+            addTocRow(toc, "Surat Perjanjian Pihak Ketiga (Komparador)",
+                    opts.includeKomparadorAgreements()
+                            ? (preview.komparadorAgreementCount() > 0 ? preview.komparadorAgreementCount() + " perjanjian" : "Tidak ada bulan ini")
+                            : "Tidak disertakan");
+            addTocRow(toc, "Lampiran Nota & Bukti Pembayaran (1 foto/A4)",
+                    opts.includeProofAttachments()
+                            ? (preview.attachmentCount() > 0 ? preview.attachmentCount() + " lampiran" : "Tidak ada bulan ini")
+                            : "Tidak disertakan");
+            doc.add(toc);
+
+            if (opts.includeHandoverSignature()) {
+                String kota = (opts.kotaTtd() == null || opts.kotaTtd().isBlank())
+                        ? KomparadorAgreementData.DEFAULT_KOTA : opts.kotaTtd().trim();
+                LocalDate tgl = opts.tglPembukuan() != null ? opts.tglPembukuan() : LocalDate.now();
+                Paragraph pDate = new Paragraph(kota + ", " + tgl.format(DATE_FMT),
+                        FontFactory.getFont(FontFactory.HELVETICA, 9.5f, Color.BLACK));
+                pDate.setAlignment(Element.ALIGN_RIGHT);
+                pDate.setSpacingBefore(38);
+                pDate.setIndentationRight(28);
+                doc.add(pDate);
+
+                PdfPTable sig = new PdfPTable(new float[]{1f, 1f});
+                sig.setWidthPercentage(88);
+                sig.setHorizontalAlignment(Element.ALIGN_CENTER);
+                sig.setSpacingBefore(10);
+                addSigBlock(sig, "Diserahkan oleh,\nBendahara KSP DHS", "( " + bendahara + " )");
+                addSigBlock(sig, "Diterima oleh,\nPenerima Laporan", "( ........................................ )");
+                doc.add(sig);
+            }
+
+            doc.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new DomainException("Gagal membuat Cover Laporan Bulanan: " + e.getMessage());
+        }
+    }
+
+    public byte[] exportSingleProofImagePage(MonthlyAttachmentItem att, int index, int total, byte[] imageBytes) {
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document doc = new Document(PageSize.A4, 28, 28, 28, 28);
+            PdfWriter.getInstance(doc, out);
+            doc.open();
+
+            doc.add(buildProofCaptionTable(att, index, total));
+
+            if (imageBytes == null || imageBytes.length == 0) {
+                Paragraph p = new Paragraph("File gambar kosong atau tidak ditemukan.", F_SUB);
+                p.setAlignment(Element.ALIGN_CENTER);
+                p.setSpacingBefore(30);
+                doc.add(p);
+            } else {
+                try {
+                    Image img = Image.getInstance(imageBytes);
+                    img.scaleToFit(535f, 640f);
+                    img.setAlignment(Element.ALIGN_CENTER);
+                    img.setSpacingBefore(14);
+                    img.setBorder(Rectangle.BOX);
+                    img.setBorderWidth(0.6f);
+                    img.setBorderColor(BORDER);
+                    doc.add(img);
+                } catch (Exception imgEx) {
+                    Paragraph p = new Paragraph("Preview gambar tidak didukung untuk format " + att.contentType()
+                            + " (unduh file asli: " + att.fileName() + " melalui Monitor Transaksi).", F_SUB);
+                    p.setAlignment(Element.ALIGN_CENTER);
+                    p.setSpacingBefore(30);
+                    doc.add(p);
+                }
+            }
+
+            doc.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new DomainException("Gagal membuat halaman lampiran gambar: " + e.getMessage());
+        }
+    }
+
+    public byte[] exportProofPdfDividerPage(MonthlyAttachmentItem att, int index, int total, String note) {
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document doc = new Document(PageSize.A4, 28, 28, 28, 28);
+            PdfWriter.getInstance(doc, out);
+            doc.open();
+
+            doc.add(buildProofCaptionTable(att, index, total));
+
+            Paragraph p = new Paragraph(note == null ? "" : note,
+                    FontFactory.getFont(FontFactory.HELVETICA_OBLIQUE, 10, MUTED));
+            p.setAlignment(Element.ALIGN_CENTER);
+            p.setSpacingBefore(80);
+            doc.add(p);
+
+            doc.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new DomainException("Gagal membuat halaman pembatas lampiran PDF: " + e.getMessage());
+        }
+    }
+
+    public byte[] mergePdfParts(List<byte[]> parts) {
+        if (parts == null || parts.isEmpty()) {
+            throw new DomainException("Tidak ada halaman PDF untuk digabungkan.");
+        }
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document doc = new Document();
+            PdfCopy copy = new PdfCopy(doc, out);
+            doc.open();
+            for (byte[] part : parts) {
+                if (part == null || part.length < 5) continue;
+                PdfReader reader = null;
+                try {
+                    reader = new PdfReader(part);
+                    int n = reader.getNumberOfPages();
+                    for (int p = 1; p <= n; p++) {
+                        copy.addPage(copy.getImportedPage(reader, p));
+                    }
+                    copy.freeReader(reader);
+                } catch (Exception ignored) {
+                    // Skip unreadable sub-PDF part without failing the whole handover bundle
+                } finally {
+                    if (reader != null) {
+                        reader.close();
+                    }
+                }
+            }
+            doc.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new DomainException("Gagal menggabungkan bundel PDF: " + e.getMessage());
+        }
+    }
+
+    private PdfPTable buildProofCaptionTable(MonthlyAttachmentItem att, int index, int total) {
+        PdfPTable tbl = new PdfPTable(new float[]{2.1f, 3.9f, 2.0f, 2.0f});
+        tbl.setWidthPercentage(100);
+
+        PdfPCell hdr = new PdfPCell(new Phrase(
+                "LAMPIRAN BUKTI TRANSAKSI  (" + index + " / " + total + ")", F_TH));
+        hdr.setColspan(4);
+        hdr.setBackgroundColor(NAVY);
+        hdr.setPadding(5);
+        hdr.setBorderColor(NAVY);
+        tbl.addCell(hdr);
+
+        addCaptionCell(tbl, "No. Bukti", F_TOTAL_XS, ZEBRA);
+        addCaptionCell(tbl, att.voucherNo() == null ? "-" : att.voucherNo(), F_TD, Color.WHITE);
+        addCaptionCell(tbl, "Tanggal", F_TOTAL_XS, ZEBRA);
+        addCaptionCell(tbl, att.entryDate() == null ? "-" : att.entryDate().format(DATE_FMT), F_TD, Color.WHITE);
+
+        addCaptionCell(tbl, "Jenis", F_TOTAL_XS, ZEBRA);
+        addCaptionCell(tbl, ReportingQueryService.friendlyJournalType(att.journalType()), F_TD, Color.WHITE);
+        addCaptionCell(tbl, "Nominal", F_TOTAL_XS, ZEBRA);
+        addCaptionCell(tbl, att.nominal().formatRupiah(), F_TOTAL_XS, Color.WHITE);
+
+        addCaptionCell(tbl, "Uraian", F_TOTAL_XS, ZEBRA);
+        PdfPCell desc = new PdfPCell(new Phrase(att.description() == null ? "-" : att.description(), F_TD));
+        desc.setColspan(3);
+        desc.setPadding(3.5f);
+        desc.setBorderColor(BORDER);
+        desc.setBorderWidth(0.4f);
+        tbl.addCell(desc);
+
+        addCaptionCell(tbl, "File Bukti", F_TOTAL_XS, ZEBRA);
+        PdfPCell fn = new PdfPCell(new Phrase(
+                att.fileName() + " (" + att.formattedSize() + ")  •  diunggah oleh " + att.uploadedBy() + " (" + att.uploadedAt() + ")", F_TD_XS));
+        fn.setColspan(3);
+        fn.setPadding(3.5f);
+        fn.setBorderColor(BORDER);
+        fn.setBorderWidth(0.4f);
+        tbl.addCell(fn);
+
+        return tbl;
+    }
+
+    private void addCaptionCell(PdfPTable tbl, String text, Font font, Color bg) {
+        PdfPCell c = new PdfPCell(new Phrase(text, font));
+        c.setBackgroundColor(bg);
+        c.setPadding(3.5f);
+        c.setBorderColor(BORDER);
+        c.setBorderWidth(0.4f);
+        tbl.addCell(c);
+    }
+
+    private void addCoverSummaryRow(PdfPTable tbl, String label, String value, Font font) {
+        PdfPCell l = new PdfPCell(new Phrase(label, font));
+        l.setBorder(Rectangle.NO_BORDER);
+        l.setPaddingBottom(12);
+        tbl.addCell(l);
+
+        PdfPCell sp = new PdfPCell(new Phrase("", font));
+        sp.setBorder(Rectangle.NO_BORDER);
+        sp.setPaddingBottom(12);
+        tbl.addCell(sp);
+
+        PdfPCell v = new PdfPCell(new Phrase(value, font));
+        v.setBorder(Rectangle.NO_BORDER);
+        v.setPaddingBottom(12);
+        tbl.addCell(v);
+    }
+
+    private void addTocRow(PdfPTable tbl, String label, String status) {
+        PdfPCell l = new PdfPCell(new Phrase(label, FontFactory.getFont(FontFactory.HELVETICA, 9, Color.BLACK)));
+        l.setPadding(5);
+        l.setBorderColor(BORDER);
+        l.setBorderWidth(0.4f);
+        tbl.addCell(l);
+
+        PdfPCell s = new PdfPCell(new Phrase(status, FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8.8f, NAVY)));
+        s.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        s.setPadding(5);
+        s.setBorderColor(BORDER);
+        s.setBorderWidth(0.4f);
+        tbl.addCell(s);
+    }
+
+    private void addSigBlock(PdfPTable tbl, String roleLabel, String nameLine) {
+        PdfPCell c = new PdfPCell();
+        c.setBorder(Rectangle.NO_BORDER);
+        c.setHorizontalAlignment(Element.ALIGN_CENTER);
+        Paragraph r = new Paragraph(roleLabel, FontFactory.getFont(FontFactory.HELVETICA, 9.5f, Color.BLACK));
+        r.setAlignment(Element.ALIGN_CENTER);
+        Paragraph n = new Paragraph(nameLine, FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9.5f, Color.BLACK));
+        n.setAlignment(Element.ALIGN_CENTER);
+        n.setSpacingBefore(48);
+        c.addElement(r);
+        c.addElement(n);
+        tbl.addCell(c);
     }
 
     private void addMarkerCell(PdfPTable table, String text, Font font, Color bg, int align) {

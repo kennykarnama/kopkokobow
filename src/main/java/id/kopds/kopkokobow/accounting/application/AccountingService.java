@@ -20,25 +20,60 @@ public class AccountingService {
 
     private final AccountRepository accountRepository;
     private final JournalRepository journalRepository;
+    private final PeriodLockGuard periodLockGuard;
+    private final AuditLogService auditLogService;
 
-    public AccountingService(AccountRepository accountRepository, JournalRepository journalRepository) {
+    public AccountingService(
+            AccountRepository accountRepository,
+            JournalRepository journalRepository,
+            PeriodLockGuard periodLockGuard,
+            AuditLogService auditLogService
+    ) {
         this.accountRepository = accountRepository;
         this.journalRepository = journalRepository;
+        this.periodLockGuard = periodLockGuard;
+        this.auditLogService = auditLogService;
     }
 
     @Transactional
     public JournalEntry postJournal(JournalEntry entry) {
-        return journalRepository.save(entry);
+        boolean isOpening = "OPENING_BALANCE".equals(entry.journalType());
+        if (!isOpening) {
+            periodLockGuard.assertWritable(entry.entryDate());
+        }
+        JournalEntry saved = journalRepository.save(entry);
+        if (!isOpening && periodLockGuard.isRevising(entry.entryDate())) {
+            auditLogService.record(
+                    entry.createdBy(),
+                    "JOURNAL_POSTED_IN_REVISION",
+                    "PERIOD",
+                    PeriodLockGuard.periodKey(entry.entryDate()),
+                    saved.voucherNo() + " (" + saved.journalType() + "): " + saved.description()
+                            + " • " + saved.totalDebit().formatRupiah()
+            );
+        }
+        return saved;
     }
 
     @Transactional
     public JournalEntry voidJournal(Long journalId, LocalDate reversalDate, String reason, String actor) {
         JournalEntry original = journalRepository.findById(journalId)
                 .orElseThrow(() -> new DomainException("Jurnal dengan ID " + journalId + " tidak ditemukan."));
+        periodLockGuard.assertWritable(original.entryDate());
+        periodLockGuard.assertWritable(reversalDate);
         String revVoucher = "REV-" + original.voucherNo() + "-" + System.currentTimeMillis() % 10000;
         JournalEntry reversal = original.createReversal(revVoucher, reversalDate, reason, actor);
         JournalEntry savedReversal = journalRepository.save(reversal);
         journalRepository.markReversed(original.id(), savedReversal.id(), reason);
+        boolean inRevision = periodLockGuard.isRevising(original.entryDate()) || periodLockGuard.isRevising(reversalDate);
+        auditLogService.record(
+                actor,
+                inRevision ? "JOURNAL_VOIDED_IN_REVISION" : "JOURNAL_VOIDED",
+                "PERIOD",
+                PeriodLockGuard.periodKey(original.entryDate()),
+                "Void " + original.voucherNo() + " (tgl " + original.entryDate() + ") → " + revVoucher
+                        + " • " + original.totalDebit().formatRupiah() + " • Alasan: " + (reason == null ? "-" : reason)
+        );
         return savedReversal;
     }
 

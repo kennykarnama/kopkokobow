@@ -30,20 +30,30 @@ import com.vaadin.flow.router.Route;
 import com.vaadin.flow.server.streams.DownloadHandler;
 import com.vaadin.flow.spring.security.AuthenticationContext;
 import id.kopds.kopkokobow.accounting.application.AccountingService;
+import id.kopds.kopkokobow.accounting.application.AuditLogService;
+import id.kopds.kopkokobow.accounting.application.TransactionAttachmentService;
 import id.kopds.kopkokobow.accounting.application.AccountingService.AccountLine;
 import id.kopds.kopkokobow.accounting.application.AccountingService.NeracaSnapshot;
 import id.kopds.kopkokobow.accounting.application.AccountingService.PhuSnapshot;
 import id.kopds.kopkokobow.accounting.domain.JournalEntry;
+import id.kopds.kopkokobow.reporting.application.MonthlyHandoverBundleService;
+import id.kopds.kopkokobow.reporting.application.PeriodGovernanceService;
 import id.kopds.kopkokobow.reporting.application.ReportingQueryService;
 import id.kopds.kopkokobow.reporting.application.ShuRatService;
 import id.kopds.kopkokobow.reporting.application.ShuRatService.ShuCloseResult;
+import id.kopds.kopkokobow.reporting.domain.PeriodDriftStatus;
+import id.kopds.kopkokobow.reporting.domain.PeriodSnapshotSummary;
 import id.kopds.kopkokobow.reporting.domain.AccountLedgerItem;
 import id.kopds.kopkokobow.reporting.domain.BuktiPenerimaanKasReport;
 import id.kopds.kopkokobow.reporting.domain.BuktiPenerimaanKasRow;
 import id.kopds.kopkokobow.reporting.domain.DaftarPeminjamReport;
 import id.kopds.kopkokobow.reporting.domain.DaftarPeminjamRow;
+import id.kopds.kopkokobow.reporting.domain.KomparadorAgreementData;
 import id.kopds.kopkokobow.reporting.domain.KontrolIuranRow;
 import id.kopds.kopkokobow.reporting.domain.MemberShuShare;
+import id.kopds.kopkokobow.reporting.domain.MonthlyAttachmentItem;
+import id.kopds.kopkokobow.reporting.domain.MonthlyBundleOptions;
+import id.kopds.kopkokobow.reporting.domain.MonthlyBundlePreview;
 import id.kopds.kopkokobow.reporting.domain.NominatifSimpananRow;
 import id.kopds.kopkokobow.reporting.domain.NominatifUtangRow;
 import id.kopds.kopkokobow.reporting.domain.ShuAllocationPlan;
@@ -55,6 +65,7 @@ import id.kopds.kopkokobow.settings.domain.UserRepository;
 import id.kopds.kopkokobow.settings.domain.UserRole;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
+import id.kopds.kopkokobow.ui.components.BundelBulananPanel;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
 import id.kopds.kopkokobow.ui.kontrol.MonitorTransaksiPanel;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
@@ -82,6 +93,10 @@ public class PembukuanLaporanView extends VerticalLayout {
     private static final String[] MONTH_SHORT = {"Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"};
 
     private final transient AccountingService accountingService;
+    private final transient AuditLogService auditLogService;
+    private final transient TransactionAttachmentService attachmentService;
+    private final transient MonthlyHandoverBundleService bundleService;
+    private final transient PeriodGovernanceService governanceService;
     private final transient ReportingQueryService reportingService;
     private final transient ShuRatService shuRatService;
     private final transient PoiExcelReportWriter excelWriter;
@@ -90,9 +105,11 @@ public class PembukuanLaporanView extends VerticalLayout {
     private final transient AuthenticationContext authContext;
 
     private final ComboBox<Integer> yearCombo = new ComboBox<>("Tahun Buku");
-    private final ComboBox<String> monthCombo = new ComboBox<>("Filter Bulan (Tabelaris)");
+    private final ComboBox<String> monthCombo = new ComboBox<>("Filter Bulan");
 
+    private final Div subPillBar = new Div();
     private final Div panelPhuNeraca = new Div();
+    private final Div panelBundel = new Div();
     private final Div panelTabelaris = new Div();
     private final Div panelSimpanan = new Div();
     private final Div panelUtang = new Div();
@@ -102,21 +119,23 @@ public class PembukuanLaporanView extends VerticalLayout {
     private final Div panelDaftarPeminjam = new Div();
     private final Div panelMonitor = new Div();
 
-    private Tab tabPhu;
-    private Tab tabTabelaris;
-    private Tab tabSimpanan;
-    private Tab tabUtang;
-    private Tab tabKontrol;
-    private Tab tabShu;
-    private Tab tabBuktiKas;
-    private Tab tabDaftarPeminjam;
-    private Tab tabMonitor;
+    private Tab tabBulanan;
+    private Tab tabNominatif;
+    private Tab tabKeuangan;
     private Tabs tabs;
 
+    private String bulananSub = "BUNDEL";
+    private String nominatifSub = "SIMPANAN";
+    private String keuanganSub = "PHU";
     private boolean tabelarisMasuk = true;
+    private Integer tabelarisSnapshotVersion = null;
 
     public PembukuanLaporanView(
             AccountingService accountingService,
+            AuditLogService auditLogService,
+            TransactionAttachmentService attachmentService,
+            MonthlyHandoverBundleService bundleService,
+            PeriodGovernanceService governanceService,
             ReportingQueryService reportingService,
             ShuRatService shuRatService,
             PoiExcelReportWriter excelWriter,
@@ -125,6 +144,10 @@ public class PembukuanLaporanView extends VerticalLayout {
             AuthenticationContext authContext
     ) {
         this.accountingService = accountingService;
+        this.auditLogService = auditLogService;
+        this.attachmentService = attachmentService;
+        this.bundleService = bundleService;
+        this.governanceService = governanceService;
         this.reportingService = reportingService;
         this.shuRatService = shuRatService;
         this.excelWriter = excelWriter;
@@ -138,29 +161,23 @@ public class PembukuanLaporanView extends VerticalLayout {
 
         add(buildTopFilterBar());
 
-        tabPhu = new Tab(VaadinIcon.SCALE.create(), new Span("PHU & Neraca"));
-        tabTabelaris = new Tab(VaadinIcon.TABLE.create(), new Span("Tabelaris Kas"));
-        tabSimpanan = new Tab(VaadinIcon.PIGGY_BANK.create(), new Span("Nominatif Simpanan (1771-V)"));
-        tabUtang = new Tab(VaadinIcon.CLIPBOARD_TEXT.create(), new Span("Nominatif Utang"));
-        tabKontrol = new Tab(VaadinIcon.CALENDAR.create(), new Span("Kontrol Iuran 12 Bln"));
-        tabBuktiKas = new Tab(VaadinIcon.CLIPBOARD_CHECK.create(), new Span("Bukti Penerimaan Kas"));
-        tabDaftarPeminjam = new Tab(VaadinIcon.LIST_OL.create(), new Span("Daftar Peminjam"));
-        tabMonitor = new Tab(VaadinIcon.EYE.create(), new Span("Monitor Transaksi"));
-        tabShu = new Tab(VaadinIcon.TROPHY.create(), new Span("SHU RAT & Tutup Buku"));
+        tabBulanan = new Tab(VaadinIcon.ARCHIVE.create(), new Span("Laporan Bulanan"));
+        tabNominatif = new Tab(VaadinIcon.CLIPBOARD_TEXT.create(), new Span("Nominatif & Kontrol"));
+        tabKeuangan = new Tab(VaadinIcon.SCALE.create(), new Span("Keuangan & RAT"));
 
-        tabs = new Tabs(tabPhu, tabTabelaris, tabSimpanan, tabUtang, tabKontrol, tabBuktiKas, tabDaftarPeminjam, tabMonitor, tabShu);
+        tabs = new Tabs(tabBulanan, tabNominatif, tabKeuangan);
         tabs.setWidthFull();
         tabs.addClassName("no-print");
+        subPillBar.addClassNames("kop-pill-bar", "no-print");
 
-        for (Div p : new Div[]{panelPhuNeraca, panelTabelaris, panelSimpanan, panelUtang, panelKontrol, panelBuktiKas, panelDaftarPeminjam, panelMonitor, panelShu}) {
+        for (Div p : new Div[]{panelPhuNeraca, panelBundel, panelTabelaris, panelSimpanan, panelUtang, panelKontrol, panelBuktiKas, panelDaftarPeminjam, panelMonitor, panelShu}) {
             p.setWidthFull();
             p.setVisible(false);
         }
-        panelPhuNeraca.setVisible(true);
 
         tabs.addSelectedChangeListener(e -> refreshActiveTab());
 
-        add(tabs, panelPhuNeraca, panelTabelaris, panelSimpanan, panelUtang, panelKontrol, panelBuktiKas, panelDaftarPeminjam, panelMonitor, panelShu);
+        add(tabs, subPillBar, panelPhuNeraca, panelBundel, panelTabelaris, panelSimpanan, panelUtang, panelKontrol, panelBuktiKas, panelDaftarPeminjam, panelMonitor, panelShu);
 
         refreshActiveTab();
     }
@@ -187,16 +204,10 @@ public class PembukuanLaporanView extends VerticalLayout {
         monthCombo.setWidth("175px");
         monthCombo.addValueChangeListener(e -> refreshActiveTab());
 
-        Button printBtn = new Button("Cetak Laporan", VaadinIcon.PRINT.create(),
-                e -> UI.getCurrent().getPage().executeJs("window.print();"));
-        printBtn.getStyle().set("margin", "0");
-
-        Div spacer = new Div();
-        HorizontalLayout row = new HorizontalLayout(yearCombo, monthCombo, spacer, printBtn);
+        HorizontalLayout row = new HorizontalLayout(yearCombo, monthCombo);
         row.setWidthFull();
         row.setSpacing(true);
         row.setAlignItems(Alignment.END);
-        row.expand(spacer);
         row.getStyle().set("flex-wrap", "wrap").set("row-gap", "0.5rem");
         bar.add(row);
         return bar;
@@ -216,31 +227,84 @@ public class PembukuanLaporanView extends VerticalLayout {
     }
 
     private void refreshActiveTab() {
-        Tab sel = tabs.getSelectedTab();
-        panelPhuNeraca.setVisible(sel == tabPhu);
-        panelTabelaris.setVisible(sel == tabTabelaris);
-        panelSimpanan.setVisible(sel == tabSimpanan);
-        panelUtang.setVisible(sel == tabUtang);
-        panelKontrol.setVisible(sel == tabKontrol);
-        panelBuktiKas.setVisible(sel == tabBuktiKas);
-        panelDaftarPeminjam.setVisible(sel == tabDaftarPeminjam);
-        panelMonitor.setVisible(sel == tabMonitor);
-        panelShu.setVisible(sel == tabShu);
+        for (Div p : new Div[]{panelPhuNeraca, panelBundel, panelTabelaris, panelSimpanan, panelUtang, panelKontrol, panelBuktiKas, panelDaftarPeminjam, panelMonitor, panelShu}) {
+            p.setVisible(false);
+        }
+        subPillBar.removeAll();
 
-        if (sel == tabPhu) renderPhuNeraca();
-        else if (sel == tabTabelaris) renderTabelaris();
-        else if (sel == tabSimpanan) renderNominatifSimpanan();
-        else if (sel == tabUtang) renderNominatifUtang();
-        else if (sel == tabKontrol) renderKontrolIuran();
-        else if (sel == tabBuktiKas) renderBuktiPenerimaanKas();
-        else if (sel == tabDaftarPeminjam) renderDaftarPeminjam();
-        else if (sel == tabMonitor) renderMonitorTransaksi();
-        else if (sel == tabShu) renderShuRat();
+        Tab sel = tabs.getSelectedTab();
+        if (sel == tabBulanan) {
+            addSubPill("Bundel Serah Terima", "BUNDEL", bulananSub, v -> { bulananSub = v; refreshActiveTab(); });
+            addSubPill("Bukti Penerimaan Kas", "BPK", bulananSub, v -> { bulananSub = v; refreshActiveTab(); });
+            addSubPill("Daftar Peminjam", "DP", bulananSub, v -> { bulananSub = v; refreshActiveTab(); });
+            addSubPill("Tabelaris Kas", "TABELARIS", bulananSub, v -> { bulananSub = v; refreshActiveTab(); });
+            switch (bulananSub) {
+                case "BPK" -> { panelBuktiKas.setVisible(true); renderBuktiPenerimaanKas(); }
+                case "DP" -> { panelDaftarPeminjam.setVisible(true); renderDaftarPeminjam(); }
+                case "TABELARIS" -> { panelTabelaris.setVisible(true); renderTabelaris(); }
+                default -> { panelBundel.setVisible(true); renderBundelBulanan(); }
+            }
+        } else if (sel == tabNominatif) {
+            addSubPill("Nominatif Simpanan (1771-V)", "SIMPANAN", nominatifSub, v -> { nominatifSub = v; refreshActiveTab(); });
+            addSubPill("Nominatif Utang", "UTANG", nominatifSub, v -> { nominatifSub = v; refreshActiveTab(); });
+            addSubPill("Kontrol Iuran 12 Bln", "KONTROL", nominatifSub, v -> { nominatifSub = v; refreshActiveTab(); });
+            addSubPill("Monitor Transaksi", "MONITOR", nominatifSub, v -> { nominatifSub = v; refreshActiveTab(); });
+            switch (nominatifSub) {
+                case "UTANG" -> { panelUtang.setVisible(true); renderNominatifUtang(); }
+                case "KONTROL" -> { panelKontrol.setVisible(true); renderKontrolIuran(); }
+                case "MONITOR" -> { panelMonitor.setVisible(true); renderMonitorTransaksi(); }
+                default -> { panelSimpanan.setVisible(true); renderNominatifSimpanan(); }
+            }
+        } else {
+            addSubPill("PHU & Neraca", "PHU", keuanganSub, v -> { keuanganSub = v; refreshActiveTab(); });
+            addSubPill("SHU RAT & Tutup Buku", "SHU", keuanganSub, v -> { keuanganSub = v; refreshActiveTab(); });
+            if ("SHU".equals(keuanganSub)) {
+                panelShu.setVisible(true);
+                renderShuRat();
+            } else {
+                panelPhuNeraca.setVisible(true);
+                renderPhuNeraca();
+            }
+        }
+    }
+
+    private void addSubPill(String label, String key, String current, java.util.function.Consumer<String> onSelect) {
+        Button b = new Button(label, e -> onSelect.accept(key));
+        boolean active = key.equals(current);
+        b.addThemeVariants(ButtonVariant.LUMO_SMALL, active ? ButtonVariant.LUMO_PRIMARY : ButtonVariant.LUMO_TERTIARY);
+        b.getStyle().set("margin", "0");
+        subPillBar.add(b);
+    }
+
+    private void renderBundelBulanan() {
+        panelBundel.removeAll();
+        Div card = new Div();
+        card.addClassName("kop-card");
+        card.setWidthFull();
+        H3 title = new H3("Bundel Laporan Bulanan (Siap Cetak & Serah Terima)");
+        title.getStyle().set("margin", "0 0 0.25rem 0");
+        Paragraph sub = new Paragraph("Satu file PDF berisi Cover resmi, Bukti Penerimaan Kas, Daftar Peminjam, Tabelaris Kas Masuk/Keluar, Perjanjian Pihak Ketiga (jika ada), serta seluruh foto nota (1 foto per A4) & bukti PDF.");
+        sub.getStyle().set("font-size", "0.82rem").set("color", "var(--kop-muted)").set("margin", "0 0 0.85rem 0");
+        int fy = selectedYear();
+        int m = selectedMonth() != null ? selectedMonth() : LocalDate.now().getMonthValue();
+        card.add(title, sub, new BundelBulananPanel(
+                bundleService, reportingService, governanceService, canClose(), currentActor(), fy, m));
+        panelBundel.add(card);
     }
 
     private void renderMonitorTransaksi() {
         panelMonitor.removeAll();
-        panelMonitor.add(new MonitorTransaksiPanel(reportingService, pdfWriter, excelWriter));
+        panelMonitor.add(new MonitorTransaksiPanel(
+                reportingService, pdfWriter, excelWriter, attachmentService, governanceService, auditLogService,
+                canEditAttachments(), currentActor()
+        ));
+    }
+
+    private boolean canEditAttachments() {
+        var maybe = authContext.getAuthenticatedUser(UserDetails.class);
+        if (maybe.isEmpty()) return false;
+        AppUser u = userRepository.findByUsername(maybe.get().getUsername()).orElse(null);
+        return u != null && (u.role() == UserRole.BENDAHARA || u.role() == UserRole.KETUA || u.role() == UserRole.KASIR);
     }
 
     // ==================== TAB 1: PHU & NERACA ====================
@@ -428,25 +492,99 @@ public class PembukuanLaporanView extends VerticalLayout {
         btnKeluar.addThemeVariants(!tabelarisMasuk ? ButtonVariant.LUMO_PRIMARY : ButtonVariant.LUMO_TERTIARY);
         btnKeluar.getStyle().set("margin", "0");
 
-        List<TabelarisRow> rows = tabelarisMasuk
-                ? reportingService.getTabelarisKasMasuk(fy, month)
-                : reportingService.getTabelarisKasKeluar(fy, month);
+        PeriodDriftStatus drift = (month != null && month >= 1 && month <= 12)
+                ? governanceService.inspectPeriodStatus(fy, month) : null;
+        PeriodSnapshotSummary activeSnap = null;
+        if (drift != null && tabelarisSnapshotVersion != null && tabelarisSnapshotVersion > 0) {
+            activeSnap = governanceService.findVersion(fy, month, tabelarisSnapshotVersion).orElse(null);
+        }
 
+        List<TabelarisRow> rows = activeSnap != null
+                ? governanceService.loadFrozenTabelaris(activeSnap.id(), tabelarisMasuk)
+                : (tabelarisMasuk ? reportingService.getTabelarisKasMasuk(fy, month)
+                                  : reportingService.getTabelarisKasKeluar(fy, month));
+        ReportingQueryService.TabelarisTotals priorTotals = month == null
+                ? ReportingQueryService.TabelarisTotals.ZERO
+                : reportingService.getTabelarisPriorTotals(fy, month, tabelarisMasuk);
+
+        String verTag = activeSnap != null ? "-v" + activeSnap.version() : "";
         String baseName = (tabelarisMasuk ? "tabelaris-kas-masuk-" : "tabelaris-kas-keluar-")
-                + fy + (month == null ? "" : "-" + String.format("%02d", month));
+                + fy + (month == null ? "" : "-" + String.format("%02d", month)) + verTag;
         Anchor dl = excelDownloadLink(
                 "Export Excel Tabelaris",
                 baseName + ".xlsx",
-                () -> excelWriter.exportTabelaris(fy, month, tabelarisMasuk, rows)
+                () -> excelWriter.exportTabelaris(fy, month, tabelarisMasuk, rows, priorTotals)
         );
         Anchor dlPdf = pdfDownloadLink(
                 "Export PDF",
                 baseName + ".pdf",
-                () -> pdfWriter.exportTabelaris(fy, month, tabelarisMasuk, rows)
+                () -> pdfWriter.exportTabelaris(fy, month, tabelarisMasuk, rows, priorTotals)
         );
 
         Div spacer = new Div();
-        HorizontalLayout hdr = new HorizontalLayout(btnMasuk, btnKeluar, spacer, dlPdf, dl);
+        HorizontalLayout hdr = new HorizontalLayout(btnMasuk, btnKeluar);
+        if (month != null && month >= 1 && month <= 12) {
+            boolean isLocked = drift != null && drift.lock().isLocked();
+            String effectiveNoKas = reportingService.getEffectiveNoKas(fy, month, tabelarisMasuk);
+            String defaultNoKas = ReportingQueryService.defaultNoKas(month, tabelarisMasuk);
+            TextField noKasField = new TextField();
+            noKasField.setPrefixComponent(new Span(tabelarisMasuk ? "No. Kas M:" : "No. Kas K:"));
+            noKasField.setValue(effectiveNoKas);
+            noKasField.setPlaceholder(defaultNoKas);
+            noKasField.setWidth("150px");
+            noKasField.setTooltipText("Default: " + defaultNoKas + " (kosongkan lalu simpan untuk reset)");
+            noKasField.getStyle().set("margin", "0");
+            if (canEditNoKas() && !isLocked) {
+                Button saveNoKasBtn = new Button("Simpan", e -> {
+                    try {
+                        reportingService.saveNoKasOverride(fy, month, tabelarisMasuk, noKasField.getValue());
+                        String savedVal = reportingService.getEffectiveNoKas(fy, month, tabelarisMasuk);
+                        Notification.show("No. Kas " + (tabelarisMasuk ? "(M)" : "(K)") + " " + MONTH_NAMES[month] + " " + fy
+                                        + " disimpan: " + savedVal, 3000, Notification.Position.TOP_END)
+                                .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+                        renderTabelaris();
+                    } catch (DomainException ex) {
+                        Notification.show(ex.getMessage(), 4500, Notification.Position.TOP_CENTER)
+                                .addThemeVariants(NotificationVariant.LUMO_ERROR);
+                    }
+                });
+                saveNoKasBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_CONTRAST);
+                saveNoKasBtn.getStyle().set("margin", "0");
+                hdr.add(noKasField, saveNoKasBtn);
+            } else {
+                noKasField.setReadOnly(true);
+                hdr.add(noKasField);
+            }
+
+            if (drift != null && !drift.allVersions().isEmpty()) {
+                ComboBox<Integer> verCombo = new ComboBox<>();
+                List<Integer> vers = new ArrayList<>();
+                vers.add(0);
+                for (PeriodSnapshotSummary s : drift.allVersions()) vers.add(s.version());
+                verCombo.setItems(vers);
+                verCombo.setItemLabelGenerator(v -> v == 0 ? "Live" : "Arsip v" + v);
+                verCombo.setValue(activeSnap != null ? activeSnap.version() : 0);
+                verCombo.setWidth("118px");
+                verCombo.addValueChangeListener(e -> {
+                    Integer val = e.getValue();
+                    tabelarisSnapshotVersion = (val == null || val <= 0) ? null : val;
+                    renderTabelaris();
+                });
+                hdr.add(verCombo);
+            }
+            if (drift != null && (drift.lock().isLocked() || drift.lock().isRevising())) {
+                Span lockPill = new Span(drift.lock().isLocked()
+                        ? "Terkunci v" + drift.lock().currentVersion()
+                        : "Sedang Revisi (dari v" + drift.lock().currentVersion() + ")");
+                lockPill.getStyle()
+                        .set("font-size", "0.74rem").set("font-weight", "700")
+                        .set("padding", "0.2rem 0.5rem").set("border-radius", "999px")
+                        .set("background", drift.lock().isLocked() ? "#1e3a8a" : "#f59e0b")
+                        .set("color", "#ffffff");
+                hdr.add(lockPill);
+            }
+        }
+        hdr.add(spacer, dlPdf, dl);
         hdr.setWidthFull();
         hdr.setAlignItems(Alignment.CENTER);
         hdr.expand(spacer);
@@ -456,29 +594,69 @@ public class PembukuanLaporanView extends VerticalLayout {
         g.setWidthFull();
         g.addThemeVariants(GridVariant.LUMO_COMPACT, GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER);
         g.setHeight("430px");
-        g.addColumn(TabelarisRow::voucherNo).setHeader("No. Bukti").setWidth("160px").setFlexGrow(0).setFrozen(true);
-        g.addColumn(r -> r.entryDate().toString()).setHeader("Tanggal").setWidth("98px").setFlexGrow(0);
-        g.addColumn(TabelarisRow::description).setHeader("Uraian").setWidth("220px").setFlexGrow(1);
-        g.addColumn(r -> r.cashAmount().formatPlain()).setHeader(tabelarisMasuk ? "Kas/Bank Masuk" : "Kas/Bank Keluar")
+        DateTimeFormatter tabDateFmt = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+        g.addColumn(r -> r.noUrut() == null ? "" : String.valueOf(r.noUrut()))
+                .setHeader("No.").setTextAlign(ColumnTextAlign.CENTER).setWidth("52px").setFlexGrow(0).setFrozen(true);
+        g.addComponentColumn(r -> {
+            Span s = new Span(r.description());
+            switch (r.rowKind()) {
+                case MONTH_HEADER -> s.getStyle().set("font-weight", "800").set("color", "var(--kop-primary)").set("text-transform", "uppercase");
+                case GROUP_HEADER -> s.getStyle().set("font-weight", "700");
+                case SUB_HEADER -> {
+                    String lowerSub = r.description() == null ? "" : r.description().toLowerCase(Locale.ROOT);
+                    if ("atas nama:".equals(lowerSub)
+                            || "pembayaran pokok pinjaman".equals(lowerSub)
+                            || "pembayaran bunga pinjaman".equals(lowerSub)) {
+                        s.getStyle().set("font-style", "italic").set("color", "var(--kop-muted)");
+                    } else {
+                        s.getStyle().set("font-weight", "600").set("padding-left", "10px");
+                    }
+                }
+                case ITEM -> {
+                    if (r.noUrut() == null) {
+                        s.getStyle().set("padding-left", "18px");
+                    }
+                }
+            }
+            return s;
+        }).setHeader("Uraian").setWidth("250px").setFlexGrow(1).setFrozen(true);
+        g.addColumn(r -> r.isMonetary() && r.entryDate() != null ? r.entryDate().format(tabDateFmt) : "")
+                .setHeader("Tanggal").setWidth("98px").setFlexGrow(0);
+        g.addColumn(r -> r.isMonetary() ? r.cashAmount().formatPlain() : "")
+                .setHeader(tabelarisMasuk ? "Kas Masuk" : "Kas Keluar")
                 .setTextAlign(ColumnTextAlign.END).setPartNameGenerator(r -> "tabular-nums").setWidth("125px").setFlexGrow(0);
+        g.addColumn(r -> r.isMonetary() ? r.voucherNo() : "")
+                .setHeader(tabelarisMasuk ? "No. Kas (M)" : "No. Kas (K)").setWidth("108px").setFlexGrow(0);
 
         String[] codes = tabelarisMasuk ? PoiExcelReportWriter.MASUK_COLS : PoiExcelReportWriter.KELUAR_COLS;
         String[] labels = tabelarisMasuk ? PoiExcelReportWriter.MASUK_HEADERS : PoiExcelReportWriter.KELUAR_HEADERS;
         for (int i = 0; i < codes.length; i++) {
             String c = codes[i];
             g.addColumn(r -> {
+                if (!r.isMonetary()) return "";
                 Money m = r.amountFor(c);
                 return m.isPositive() ? m.formatPlain() : "";
             }).setHeader(labels[i]).setTextAlign(ColumnTextAlign.END)
-                    .setPartNameGenerator(r -> "tabular-nums").setWidth("102px").setFlexGrow(0);
+                    .setPartNameGenerator(r -> "tabular-nums").setWidth("108px").setFlexGrow(0);
         }
 
-        PaginationBar pager = wireInMemoryPager(g, rows);
+        PaginationBar pager = wireInMemoryPager(g, rows, 50);
         long sumCash = rows.stream().mapToLong(r -> r.cashAmount().rupiah()).sum();
-        card.add(hdr, g, pager, totalLine(
-                (tabelarisMasuk ? "Total Kas/Bank Masuk" : "Total Kas/Bank Keluar") + " (" + rows.size() + " transaksi)",
-                Money.of(sumCash).formatRupiah()
-        ));
+        long itemCount = rows.stream().filter(TabelarisRow::isMonetary).count();
+        card.add(hdr, g, pager);
+        if (month != null && month >= 1 && month <= 12) {
+            long priorCash = priorTotals.cashTotal().rupiah();
+            Div cur = totalLine("Jumlah bulan ini (" + MONTH_NAMES[month] + " • " + itemCount + " baris)", Money.of(sumCash).formatRupiah());
+            Div prev = totalLine("Jumlah bulan lalu", Money.of(priorCash).formatRupiah());
+            Div ytd = totalLine(month == 12 ? "Jumlah Seluruhnya" : "Jumlah S/D Bulan " + MONTH_NAMES[month], Money.of(sumCash + priorCash).formatRupiah());
+            ytd.getStyle().set("background", "var(--kop-primary-soft)").set("color", "var(--kop-primary)");
+            card.add(cur, prev, ytd);
+        } else {
+            card.add(totalLine(
+                    (tabelarisMasuk ? "Total Kas/Bank Masuk" : "Total Kas/Bank Keluar") + " (" + itemCount + " baris)",
+                    Money.of(sumCash).formatRupiah()
+            ));
+        }
         panelTabelaris.add(card);
     }
 
@@ -487,7 +665,8 @@ public class PembukuanLaporanView extends VerticalLayout {
     private void renderNominatifSimpanan() {
         panelSimpanan.removeAll();
         int fy = selectedYear();
-        List<NominatifSimpananRow> allRows = reportingService.getNominatifSimpanan();
+        int prevFy = fy - 1;
+        List<NominatifSimpananRow> allRows = reportingService.getNominatifSimpanan(fy);
 
         Div card = new Div();
         card.addClassName("kop-card");
@@ -497,8 +676,16 @@ public class PembukuanLaporanView extends VerticalLayout {
         search.setPlaceholder("Cari nama / no. anggota...");
         search.setPrefixComponent(VaadinIcon.SEARCH.create());
         search.setClearButtonVisible(true);
-        search.setWidth("250px");
+        search.setWidth("230px");
         search.setValueChangeMode(ValueChangeMode.EAGER);
+
+        IntegerField startPageField = new IntegerField();
+        startPageField.setPlaceholder("Hal. awal");
+        startPageField.setValue(1);
+        startPageField.setMin(1);
+        startPageField.setStepButtonsVisible(true);
+        startPageField.setWidth("125px");
+        startPageField.setTooltipText("Nomor halaman awal untuk cetak PDF binder");
 
         Anchor dl = excelDownloadLink(
                 "Export Excel 1771-V",
@@ -508,15 +695,15 @@ public class PembukuanLaporanView extends VerticalLayout {
         Anchor dlPdf = pdfDownloadLink(
                 "Export PDF",
                 "nominatif-simpanan-1771v-" + fy + ".pdf",
-                () -> pdfWriter.exportNominatifSimpanan1771V(fy, allRows)
+                () -> pdfWriter.exportNominatifSimpanan1771V(fy, allRows, startPageField.getValue() == null ? 1 : startPageField.getValue())
         );
-        Button openSeparateBtn = new Button("Buka Kontrol Wajib & Hutang (Penanda Tunggakan)",
+        Button openSeparateBtn = new Button("Kontrol Wajib & Hutang",
                 VaadinIcon.CHECK_SQUARE_O.create(), e -> UI.getCurrent().navigate(""));
         openSeparateBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_SMALL);
         openSeparateBtn.getStyle().set("margin", "0");
 
         Div spacer = new Div();
-        HorizontalLayout hdr = new HorizontalLayout(search, openSeparateBtn, spacer, dlPdf, dl);
+        HorizontalLayout hdr = new HorizontalLayout(search, startPageField, openSeparateBtn, spacer, dlPdf, dl);
         hdr.setWidthFull();
         hdr.setAlignItems(Alignment.CENTER);
         hdr.expand(spacer);
@@ -526,21 +713,39 @@ public class PembukuanLaporanView extends VerticalLayout {
         g.setWidthFull();
         g.addThemeVariants(GridVariant.LUMO_COMPACT, GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER);
         g.setHeight("420px");
-        g.addColumn(NominatifSimpananRow::noUrut).setHeader("Urut").setWidth("62px").setFlexGrow(0);
-        g.addColumn(r -> String.format("%03d", r.noAnggota())).setHeader("No. Agt").setWidth("76px").setFlexGrow(0);
-        g.addColumn(NominatifSimpananRow::nama).setHeader("Nama Anggota").setFlexGrow(1);
-        g.addColumn(r -> r.pokok().formatPlain()).setHeader("Pokok").setTextAlign(ColumnTextAlign.END).setWidth("105px").setFlexGrow(0);
-        g.addColumn(r -> r.wajib().formatPlain()).setHeader("Wajib").setTextAlign(ColumnTextAlign.END).setWidth("110px").setFlexGrow(0);
-        g.addColumn(r -> r.swk().formatPlain()).setHeader("SWK").setTextAlign(ColumnTextAlign.END).setWidth("110px").setFlexGrow(0);
-        g.addColumn(r -> r.sukarela().formatPlain()).setHeader("Sukarela").setTextAlign(ColumnTextAlign.END).setWidth("115px").setFlexGrow(0);
-        g.addColumn(r -> r.crpjak().formatPlain()).setHeader("CRPJAK/DAUK").setTextAlign(ColumnTextAlign.END).setWidth("115px").setFlexGrow(0);
-        g.addColumn(r -> r.total().formatRupiah()).setHeader("Total").setTextAlign(ColumnTextAlign.END).setWidth("140px").setFlexGrow(0);
+        g.addColumn(NominatifSimpananRow::noUrut).setHeader("URT").setWidth("56px").setFlexGrow(0).setFrozen(true);
+        g.addColumn(r -> String.format("%03d", r.noAnggota())).setHeader("AGT").setWidth("66px").setFlexGrow(0).setFrozen(true);
+        g.addColumn(NominatifSimpananRow::nama).setHeader("Nama Anggota").setWidth("200px").setFlexGrow(1).setFrozen(true);
+        g.addColumn(r -> r.crpjak().formatPlain()).setHeader("CRPJAK").setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("112px").setFlexGrow(0);
+        g.addColumn(r -> r.pokok().formatPlain()).setHeader("Pokok").setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("98px").setFlexGrow(0);
+        g.addColumn(r -> r.wajib().formatPlain()).setHeader("Wajib").setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("105px").setFlexGrow(0);
+        g.addColumn(r -> r.swkPrev().formatPlain()).setHeader("SWK " + prevFy).setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("102px").setFlexGrow(0);
+        g.addColumn(r -> r.swkFy().formatPlain()).setHeader("SWK " + fy).setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("98px").setFlexGrow(0);
+        g.addColumn(r -> r.swk().formatPlain()).setHeader("SWK Total").setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("105px").setFlexGrow(0);
+        g.addColumn(r -> r.sukarelaPrev().formatPlain()).setHeader("Sukarela " + prevFy).setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("112px").setFlexGrow(0);
+        g.addColumn(r -> r.sukarelaFy().formatPlain()).setHeader("Sukarela " + fy).setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("108px").setFlexGrow(0);
+        g.addColumn(r -> r.sukarela().formatPlain()).setHeader("Sukarela Total").setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("116px").setFlexGrow(0);
+        g.addColumn(r -> r.total().formatRupiah()).setHeader("Jml Simpanan").setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("136px").setFlexGrow(0);
 
         PaginationBar pager = wireFilterablePager(g, allRows, search, (r, q) ->
                 r.nama().toLowerCase(Locale.ROOT).contains(q) || String.valueOf(r.noAnggota()).equals(q));
 
         long sumAll = allRows.stream().mapToLong(r -> r.total().rupiah()).sum();
-        card.add(hdr, g, pager, totalLine("Total Seluruh Simpanan (" + allRows.size() + " anggota aktif)", Money.of(sumAll).formatRupiah()));
+        long sumCrpjak = allRows.stream().mapToLong(r -> r.crpjak().rupiah()).sum();
+        Paragraph note = new Paragraph("Sesuai Lampiran Formulir 1771-V: Kolom Jumlah Simpanan = Pokok + Wajib + SWK Total + Sukarela Total (tidak termasuk CRPJAK). Total CRPJAK terpisah: "
+                + Money.of(sumCrpjak).formatRupiah() + ".");
+        note.getStyle().set("font-size", "0.78rem").set("color", "var(--kop-muted)").set("margin", "0.35rem 0 0 0");
+        card.add(hdr, g, pager, totalLine("Jumlah Simpanan Seluruhnya (" + allRows.size() + " anggota aktif, excl. CRPJAK)", Money.of(sumAll).formatRupiah()), note);
         panelSimpanan.add(card);
     }
 
@@ -549,6 +754,8 @@ public class PembukuanLaporanView extends VerticalLayout {
     private void renderNominatifUtang() {
         panelUtang.removeAll();
         int fy = selectedYear();
+        int prevFy = fy - 1;
+        DateTimeFormatter dFmt = DateTimeFormatter.ofPattern("dd-MM-yyyy");
         List<NominatifUtangRow> allRows = reportingService.getNominatifUtang(fy);
 
         Div card = new Div();
@@ -559,8 +766,21 @@ public class PembukuanLaporanView extends VerticalLayout {
         search.setPlaceholder("Cari nama / No. PK / no. anggota...");
         search.setPrefixComponent(VaadinIcon.SEARCH.create());
         search.setClearButtonVisible(true);
-        search.setWidth("260px");
+        search.setWidth("235px");
         search.setValueChangeMode(ValueChangeMode.EAGER);
+
+        ComboBox<String> sectionFilter = new ComboBox<>();
+        sectionFilter.setItems("Semua", "Pinjaman Lama (" + prevFy + ")", "Pencairan Baru (" + fy + ")");
+        sectionFilter.setValue("Semua");
+        sectionFilter.setWidth("185px");
+
+        IntegerField startPageField = new IntegerField();
+        startPageField.setPlaceholder("Hal. awal");
+        startPageField.setValue(1);
+        startPageField.setMin(1);
+        startPageField.setStepButtonsVisible(true);
+        startPageField.setWidth("125px");
+        startPageField.setTooltipText("Nomor halaman awal untuk cetak PDF binder");
 
         Anchor dl = excelDownloadLink(
                 "Export Excel Nominatif Utang",
@@ -570,15 +790,11 @@ public class PembukuanLaporanView extends VerticalLayout {
         Anchor dlPdf = pdfDownloadLink(
                 "Export PDF",
                 "nominatif-utang-" + fy + ".pdf",
-                () -> pdfWriter.exportNominatifUtang(fy, allRows)
+                () -> pdfWriter.exportNominatifUtang(fy, allRows, startPageField.getValue() == null ? 1 : startPageField.getValue())
         );
-        Button openSeparateBtn = new Button("Buka Kontrol Wajib & Hutang (Penanda Tunggakan)",
-                VaadinIcon.CHECK_SQUARE_O.create(), e -> UI.getCurrent().navigate(""));
-        openSeparateBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_SMALL);
-        openSeparateBtn.getStyle().set("margin", "0");
 
         Div spacer = new Div();
-        HorizontalLayout hdr = new HorizontalLayout(search, openSeparateBtn, spacer, dlPdf, dl);
+        HorizontalLayout hdr = new HorizontalLayout(search, sectionFilter, startPageField, spacer, dlPdf, dl);
         hdr.setWidthFull();
         hdr.setAlignItems(Alignment.CENTER);
         hdr.expand(spacer);
@@ -588,27 +804,71 @@ public class PembukuanLaporanView extends VerticalLayout {
         g.setWidthFull();
         g.addThemeVariants(GridVariant.LUMO_COMPACT, GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER);
         g.setHeight("420px");
-        g.addColumn(NominatifUtangRow::noPk).setHeader("No. PK").setWidth("130px").setFlexGrow(0);
-        g.addColumn(r -> String.format("%03d", r.noAnggota())).setHeader("No. Agt").setWidth("75px").setFlexGrow(0);
-        g.addColumn(NominatifUtangRow::nama).setHeader("Nama Peminjam").setFlexGrow(1);
-        g.addColumn(r -> r.tenorBulan() + "X").setHeader("Tenor").setWidth("65px").setFlexGrow(0);
-        g.addColumn(r -> r.pokokAwal().formatPlain()).setHeader("Pokok Awal").setTextAlign(ColumnTextAlign.END).setWidth("115px").setFlexGrow(0);
-        g.addColumn(r -> r.bayarPokokTahunIni().formatPlain()).setHeader("Byr Pokok").setTextAlign(ColumnTextAlign.END).setWidth("110px").setFlexGrow(0);
-        g.addColumn(r -> r.bayarBungaTahunIni().formatPlain()).setHeader("Byr Bunga").setTextAlign(ColumnTextAlign.END).setWidth("110px").setFlexGrow(0);
-        g.addColumn(r -> r.sisaPokok().formatRupiah()).setHeader("Sisa Pokok").setTextAlign(ColumnTextAlign.END).setWidth("135px").setFlexGrow(0);
+        g.addColumn(NominatifUtangRow::noUrut).setHeader("Urt").setWidth("54px").setFlexGrow(0).setFrozen(true);
+        g.addColumn(r -> String.format("%03d", r.noAnggota())).setHeader("Agt").setWidth("62px").setFlexGrow(0).setFrozen(true);
+        g.addColumn(NominatifUtangRow::nama).setHeader("Nama Peminjam").setWidth("195px").setFlexGrow(1).setFrozen(true);
         g.addComponentColumn(r -> {
-            Span b = new Span(r.status());
-            b.addClassName("BERJALAN".equals(r.status()) ? "kop-badge-ok" : "kop-badge-warn");
-            return b;
-        }).setHeader("Status").setWidth("95px").setFlexGrow(0);
+            Span pk = new Span(r.pkMarker());
+            pk.setTitle("No. PK: " + (r.noPk() == null ? "-" : r.noPk()) + " • Status: " + r.status());
+            if ("L".equals(r.pkMarker())) {
+                pk.addClassName("kop-badge-ok");
+            }
+            return pk;
+        }).setHeader("PK").setTextAlign(ColumnTextAlign.CENTER).setWidth("58px").setFlexGrow(0);
+        g.addColumn(r -> r.pokokAwal().formatPlain()).setHeader("Pokok Awal").setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("112px").setFlexGrow(0);
+        g.addColumn(r -> r.tglRealisasi() == null ? "" : r.tglRealisasi().format(dFmt)).setHeader("Th. Realisasi").setWidth("102px").setFlexGrow(0);
+        g.addColumn(r -> r.tenorBulan() + " X").setHeader("JK. Waktu").setTextAlign(ColumnTextAlign.CENTER).setWidth("82px").setFlexGrow(0);
+        g.addColumn(r -> r.carryover() ? r.sisaPokokAwalTahun().formatPlain() : "").setHeader("Sisa Des " + prevFy).setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("115px").setFlexGrow(0);
+        g.addColumn(r -> r.bayarPokokTahunIni().isPositive() ? r.bayarPokokTahunIni().formatPlain() : "").setHeader("Byr Pokok").setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("108px").setFlexGrow(0);
+        g.addColumn(r -> r.bayarBungaTahunIni().isPositive() ? r.bayarBungaTahunIni().formatPlain() : "").setHeader("Byr Bunga").setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("105px").setFlexGrow(0);
+        g.addColumn(r -> r.bayarAtbTahunIni().isPositive() ? r.bayarAtbTahunIni().formatPlain() : "").setHeader("ATB").setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("102px").setFlexGrow(0);
+        g.addColumn(r -> r.sisaPokok().formatRupiah()).setHeader("Sisa Des " + fy).setTextAlign(ColumnTextAlign.END)
+                .setPartNameGenerator(r -> "tabular-nums").setWidth("130px").setFlexGrow(0);
 
-        PaginationBar pager = wireFilterablePager(g, allRows, search, (r, q) ->
-                r.nama().toLowerCase(Locale.ROOT).contains(q)
-                        || r.noPk().toLowerCase(Locale.ROOT).contains(q)
-                        || String.valueOf(r.noAnggota()).equals(q));
+        PaginationBar[] ref = new PaginationBar[1];
+        java.util.function.BiConsumer<Integer, Integer> load = (page, size) -> {
+            String q = search.getValue() == null ? "" : search.getValue().trim().toLowerCase(Locale.ROOT);
+            String sec = sectionFilter.getValue() == null ? "Semua" : sectionFilter.getValue();
+            List<NominatifUtangRow> filtered = allRows.stream().filter(r -> {
+                if (sec.startsWith("Pinjaman Lama") && !r.carryover()) return false;
+                if (sec.startsWith("Pencairan Baru") && r.carryover()) return false;
+                if (q.isEmpty()) return true;
+                return r.nama().toLowerCase(Locale.ROOT).contains(q)
+                        || (r.noPk() != null && r.noPk().toLowerCase(Locale.ROOT).contains(q))
+                        || String.valueOf(r.noAnggota()).equals(q);
+            }).toList();
+            int from = Math.min((page - 1) * size, filtered.size());
+            int to = Math.min(from + size, filtered.size());
+            g.setItems(filtered.subList(from, to));
+            ref[0].update(filtered.size());
+        };
+        PaginationBar pager = new PaginationBar(load);
+        pager.addClassName("no-print");
+        ref[0] = pager;
+        search.addValueChangeListener(e -> load.accept(1, pager.getPageSize()));
+        sectionFilter.addValueChangeListener(e -> load.accept(1, pager.getPageSize()));
+        load.accept(1, pager.getPageSize());
 
-        long sumSisa = allRows.stream().mapToLong(r -> r.sisaPokok().rupiah()).sum();
-        card.add(hdr, g, pager, totalLine("Total Sisa Pokok Pinjaman (" + allRows.size() + " PK)", Money.of(sumSisa).formatRupiah()));
+        long newSisa = allRows.stream().filter(r -> !r.carryover()).mapToLong(r -> r.sisaPokok().rupiah()).sum();
+        long carrySisa = allRows.stream().filter(NominatifUtangRow::carryover).mapToLong(r -> r.sisaPokok().rupiah()).sum();
+        boolean hasCarryover = allRows.stream().anyMatch(NominatifUtangRow::carryover);
+        card.add(hdr, g, pager);
+        if (hasCarryover) {
+            Div r1 = totalLine("Jumlah pencairan thn buku " + fy + " (sisa pokok)", Money.of(newSisa).formatRupiah());
+            Div r2 = totalLine("Jumlah sisa hutang anggota tahun buku " + prevFy, Money.of(carrySisa).formatRupiah());
+            Div r3 = totalLine("Jumlah seluruhnya Th " + prevFy + " + Th " + fy + " (" + allRows.size() + " PK)", Money.of(newSisa + carrySisa).formatRupiah());
+            r3.getStyle().set("background", "var(--kop-primary-soft)").set("color", "var(--kop-primary)");
+            card.add(r1, r2, r3);
+        } else {
+            Div rOnly = totalLine("Jumlah seluruhnya pencairan thn buku " + fy + " (" + allRows.size() + " PK)", Money.of(newSisa).formatRupiah());
+            rOnly.getStyle().set("background", "var(--kop-primary-soft)").set("color", "var(--kop-primary)");
+            card.add(rOnly);
+        }
         panelUtang.add(card);
     }
 
@@ -701,7 +961,8 @@ public class PembukuanLaporanView extends VerticalLayout {
         bulanCombo.setWidth("150px");
 
         TextField noBuktiField = new TextField("No. Bukti");
-        noBuktiField.setValue("01 / Bend / " + BuktiPenerimaanKasReport.romanMonth(activeMonth) + " / " + fy);
+        noBuktiField.setValue(reportingService.getEffectiveNoKas(fy, activeMonth, true)
+                + " / Bend / " + BuktiPenerimaanKasReport.romanMonth(activeMonth) + " / " + fy);
         noBuktiField.setWidth("220px");
 
         LocalDate defaultPayDate = LocalDate.of(fy, activeMonth, Math.min(2, LocalDate.of(fy, activeMonth, 1).lengthOfMonth()));
@@ -827,7 +1088,8 @@ public class PembukuanLaporanView extends VerticalLayout {
 
         bulanCombo.addValueChangeListener(e -> {
             int m = resolveMonth.get();
-            noBuktiField.setValue("01 / Bend / " + BuktiPenerimaanKasReport.romanMonth(m) + " / " + fy);
+            noBuktiField.setValue(reportingService.getEffectiveNoKas(fy, m, true)
+                    + " / Bend / " + BuktiPenerimaanKasReport.romanMonth(m) + " / " + fy);
             LocalDate pd = LocalDate.of(fy, m, Math.min(2, LocalDate.of(fy, m, 1).lengthOfMonth()));
             tglBayarPicker.setValue(pd);
             tglBukuPicker.setValue(pd.plusDays(1));
@@ -1165,6 +1427,10 @@ public class PembukuanLaporanView extends VerticalLayout {
     }
 
     private <T> PaginationBar wireInMemoryPager(Grid<T> grid, List<T> allItems) {
+        return wireInMemoryPager(grid, allItems, 20);
+    }
+
+    private <T> PaginationBar wireInMemoryPager(Grid<T> grid, List<T> allItems, int defaultPageSize) {
         PaginationBar[] ref = new PaginationBar[1];
         java.util.function.BiConsumer<Integer, Integer> load = (page, size) -> {
             int from = Math.min((page - 1) * size, allItems.size());
@@ -1174,6 +1440,7 @@ public class PembukuanLaporanView extends VerticalLayout {
         };
         PaginationBar pager = new PaginationBar(load);
         pager.addClassName("no-print");
+        pager.setPageSize(defaultPageSize);
         ref[0] = pager;
         load.accept(1, pager.getPageSize());
         return pager;
@@ -1241,6 +1508,13 @@ public class PembukuanLaporanView extends VerticalLayout {
         if (maybe.isEmpty()) return false;
         AppUser u = userRepository.findByUsername(maybe.get().getUsername()).orElse(null);
         return u != null && (u.role() == UserRole.BENDAHARA || u.role() == UserRole.KETUA);
+    }
+
+    private boolean canEditNoKas() {
+        var maybe = authContext.getAuthenticatedUser(UserDetails.class);
+        if (maybe.isEmpty()) return false;
+        AppUser u = userRepository.findByUsername(maybe.get().getUsername()).orElse(null);
+        return u != null && (u.role() == UserRole.BENDAHARA || u.role() == UserRole.KETUA || u.role() == UserRole.SEKRETARIS);
     }
 
     private String currentActor() {
