@@ -175,7 +175,7 @@ public class MonitorTransaksiPanel extends VerticalLayout {
         logGrid.addThemeVariants(GridVariant.LUMO_COMPACT, GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER);
         logGrid.setHeight("260px");
         logGrid.addColumn(AuditLogEntry::createdAt).setHeader("Waktu").setWidth("145px").setFlexGrow(0);
-        logGrid.addColumn(AuditLogEntry::actor).setHeader("Pelaku").setWidth("100px").setFlexGrow(0);
+        logGrid.addColumn(AuditLogEntry::actor).setHeader("Persona").setWidth("100px").setFlexGrow(0);
         logGrid.addColumn(e -> AuditLogService.friendlyAction(e.action())).setHeader("Aksi").setWidth("185px").setFlexGrow(0);
         logGrid.addColumn(AuditLogEntry::entityId).setHeader("Periode / Ref").setWidth("105px").setFlexGrow(0);
         logGrid.addColumn(AuditLogEntry::details).setHeader("Keterangan").setFlexGrow(1);

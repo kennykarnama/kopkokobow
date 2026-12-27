@@ -42,14 +42,18 @@ import id.kopds.kopkokobow.membership.application.MembershipService.RegisterMemb
 import id.kopds.kopkokobow.membership.application.MembershipService.ResignMemberCmd;
 import id.kopds.kopkokobow.membership.application.MembershipService.WithdrawSukarelaCmd;
 import id.kopds.kopkokobow.membership.domain.Member;
+import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData;
 import id.kopds.kopkokobow.membership.domain.MemberJournalItem;
 import id.kopds.kopkokobow.membership.domain.MemberStatus;
 import id.kopds.kopkokobow.reporting.application.DashboardSummaryQueryService.MemberSearchBy;
+import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
+import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.settings.application.PolicySettingsService;
 import id.kopds.kopkokobow.settings.domain.KoperasiPolicy;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.shared.domain.PageResult;
+import id.kopds.kopkokobow.ui.components.MemberExitInvoiceDialog;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
@@ -67,6 +71,8 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
 
     private final transient MembershipService membershipService;
     private final transient PolicySettingsService policyService;
+    private final transient PdfReportWriter pdfWriter;
+    private final transient ThermalPrinterService thermalPrinterService;
     private final transient AuthenticationContext authContext;
 
     private final ComboBox<MemberSearchBy> searchBy = new ComboBox<>();
@@ -84,10 +90,14 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
     public AnggotaView(
             MembershipService membershipService,
             PolicySettingsService policyService,
+            PdfReportWriter pdfWriter,
+            ThermalPrinterService thermalPrinterService,
             AuthenticationContext authContext
     ) {
         this.membershipService = membershipService;
         this.policyService = policyService;
+        this.pdfWriter = pdfWriter;
+        this.thermalPrinterService = thermalPrinterService;
         this.authContext = authContext;
 
         addClassName("kop-page");
@@ -316,6 +326,12 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         klaimBtn.setEnabled(isActive);
 
         HorizontalLayout actions = new HorizontalLayout(loketBtn, pinjamanBtn, editBtn, tarikBtn, keluarBtn, klaimBtn);
+        if (m.status() == MemberStatus.KELUAR) {
+            Button buktiKeluarBtn = new Button("Bukti Keluar (PDF / Struk)", VaadinIcon.PRINT.create(),
+                    e -> openExitInvoiceDialog(m.id()));
+            buktiKeluarBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_PRIMARY);
+            actions.add(buktiKeluarBtn);
+        }
         actions.getStyle().set("flex-wrap", "wrap").set("margin", "0.9rem 0");
 
         // Savings 5 Mini Cards
@@ -567,68 +583,145 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         dialog.open();
     }
 
+    private void openExitInvoiceDialog(Long memberId) {
+        String bendahara = thermalPrinterService.loadConfig().namaBendahara();
+        membershipService.getExitInvoiceData(memberId, bendahara).ifPresentOrElse(
+                inv -> new MemberExitInvoiceDialog(inv, thermalPrinterService, pdfWriter).open(),
+                () -> showError("Data bukti penyelesaian anggota keluar tidak ditemukan.")
+        );
+    }
+
     private void openResignDialog(Member m) {
         Dialog dialog = new Dialog();
         dialog.setHeaderTitle("Proses Anggota Keluar — " + m.nama());
-        dialog.setWidth("500px");
+        dialog.setWidth("540px");
+        dialog.setMaxWidth("96vw");
 
         DatePicker tgl = new DatePicker("Tanggal Keluar");
         tgl.setValue(LocalDate.now());
         tgl.setWidthFull();
 
-        Checkbox offsetLoan = new Checkbox("Potong sisa pinjaman aktif dari simpanan");
-        offsetLoan.setValue(m.activeLoanPrincipal().isPositive());
-        offsetLoan.setVisible(m.activeLoanPrincipal().isPositive());
+        boolean hasActiveLoan = m.activeLoanPrincipal().isPositive();
+        Checkbox offsetLoan = new Checkbox("Lunasi sisa pinjaman aktif dari simpanan (+ tambahan jika kurang)");
+        offsetLoan.setValue(hasActiveLoan);
+        offsetLoan.setVisible(hasActiveLoan);
 
-        Checkbox includeCrpjak = new Checkbox("Sertakan pengembalian saldo CRPJAK / DAUK");
-        includeCrpjak.setValue(false);
+        NumberField bungaField = rupiahField("Bunga Pelunasan (Rp)", 0);
+        bungaField.setWidthFull();
+        Button fillOneMonthBungaBtn = new Button("Isi Bunga 1 Bln", e -> {
+            Money est = membershipService.estimateOneMonthLoanInterest(m.id());
+            bungaField.setValue((double) est.rupiah());
+        });
+        fillOneMonthBungaBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        fillOneMonthBungaBtn.getStyle().set("margin", "0");
+
+        HorizontalLayout bungaRow = new HorizontalLayout(bungaField, fillOneMonthBungaBtn);
+        bungaRow.setWidthFull();
+        bungaRow.setAlignItems(Alignment.END);
+        bungaRow.expand(bungaField);
+        bungaRow.setVisible(hasActiveLoan);
+
+        Checkbox includeCrpjak = new Checkbox("Sertakan pengembalian saldo APJAK / CRPJAK");
+        includeCrpjak.setValue(true);
 
         ComboBox<String> cashAcc = cashAccountCombo("Dibayar Dari");
         TextArea alasan = new TextArea("Alasan Keluar (opsional)");
         alasan.setWidthFull();
 
+        Checkbox confirmTopUp = new Checkbox();
+        confirmTopUp.setVisible(false);
+
         Div sumBox = new Div();
         sumBox.addClassName("kop-summary-box");
+
+        Button saveBtn = new Button("Konfirmasi Anggota Keluar");
+        saveBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_ERROR);
+
+        long[] currentTopUp = {0L};
         Runnable refresh = () -> {
+            boolean doOffset = Boolean.TRUE.equals(offsetLoan.getValue()) && hasActiveLoan;
             Money totalSimp = m.savings().totalRefundable(Boolean.TRUE.equals(includeCrpjak.getValue()));
-            Money offset = Boolean.TRUE.equals(offsetLoan.getValue()) ? m.activeLoanPrincipal() : Money.ZERO;
-            Money bersih = totalSimp.minus(offset);
+            Money loanPokok = doOffset ? m.activeLoanPrincipal() : Money.ZERO;
+            Money bunga = doOffset ? Money.of(Math.max(0L, Math.round(nz(bungaField)))) : Money.ZERO;
+            Money totalLoanDue = loanPokok.plus(bunga);
+            long diff = totalSimp.rupiah() - totalLoanDue.rupiah();
+            boolean needTopUp = doOffset && diff < 0;
+            currentTopUp[0] = needTopUp ? -diff : 0L;
+
             sumBox.removeAll();
             sumBox.add(
-                    summaryLine("Total Simpanan Dikembalikan", totalSimp.formatRupiah()),
-                    summaryLine("Sisa Pinjaman Aktif", m.activeLoanPrincipal().formatRupiah()),
-                    summaryLine("Potong Utang dari Simpanan", offset.formatRupiah()),
-                    summaryLine("Uang Bersih Dibayarkan", bersih.formatRupiah())
+                    summaryLine("Total Simpanan Dikembalikan (A)", totalSimp.formatRupiah()),
+                    summaryLine("Sisa Pokok Pinjaman Aktif", m.activeLoanPrincipal().formatRupiah())
             );
+            if (doOffset) {
+                sumBox.add(
+                        summaryLine("Bunga Pelunasan", bunga.formatRupiah()),
+                        summaryLine("Total Pelunasan Pinjaman (B)", totalLoanDue.formatRupiah())
+                );
+            }
+            if (needTopUp) {
+                Money topUp = Money.of(-diff);
+                Div topUpBanner = summaryLine("Kekurangan Dibayar Anggota (Top-Up)", topUp.formatRupiah());
+                topUpBanner.getStyle().set("background", "#fffbeb").set("color", "#92400e")
+                        .set("padding", "0.35rem 0.5rem").set("border-radius", "6px")
+                        .set("border", "1px solid #fde68a").set("margin-top", "0.25rem").set("font-weight", "700");
+                sumBox.add(topUpBanner);
+                cashAcc.setLabel("Top-Up Diterima Via");
+                confirmTopUp.setLabel("Saya konfirmasi anggota telah menyetor tambahan (top-up) sebesar " + topUp.formatRupiah());
+                confirmTopUp.setVisible(true);
+                saveBtn.setEnabled(Boolean.TRUE.equals(confirmTopUp.getValue()));
+            } else {
+                Money bersih = Money.of(Math.max(0L, diff));
+                Div refundBanner = summaryLine(
+                        diff == 0 && doOffset ? "Penyelesaian Akhir (Impas)" : "Uang Bersih Dibayarkan ke Anggota",
+                        bersih.formatRupiah()
+                );
+                refundBanner.getStyle().set("background", "#ecfdf5").set("color", "#065f46")
+                        .set("padding", "0.35rem 0.5rem").set("border-radius", "6px")
+                        .set("border", "1px solid #a7f3d0").set("margin-top", "0.25rem").set("font-weight", "700");
+                sumBox.add(refundBanner);
+                cashAcc.setLabel("Dibayar Dari");
+                confirmTopUp.setValue(false);
+                confirmTopUp.setVisible(false);
+                saveBtn.setEnabled(true);
+            }
+            bungaRow.setVisible(doOffset);
         };
         offsetLoan.addValueChangeListener(e -> refresh.run());
         includeCrpjak.addValueChangeListener(e -> refresh.run());
+        bungaField.addValueChangeListener(e -> refresh.run());
+        confirmTopUp.addValueChangeListener(e -> refresh.run());
         refresh.run();
 
-        VerticalLayout body = new VerticalLayout(tgl, offsetLoan, includeCrpjak, cashAcc, alasan, sumBox);
+        VerticalLayout body = new VerticalLayout(tgl, includeCrpjak, offsetLoan, bungaRow, cashAcc, alasan, sumBox, confirmTopUp);
         body.setPadding(false);
+        body.setSpacing(true);
         dialog.add(body);
 
         Button cancelBtn = new Button("Batal", e -> dialog.close());
-        Button saveBtn = new Button("Konfirmasi Anggota Keluar", e -> {
+        saveBtn.addClickListener(e -> {
             try {
+                boolean doOffset = Boolean.TRUE.equals(offsetLoan.getValue()) && hasActiveLoan;
+                Money bunga = doOffset ? Money.of(Math.max(0L, Math.round(nz(bungaField)))) : Money.ZERO;
                 MemberActionResult res = membershipService.processResignation(new ResignMemberCmd(
                         m.id(), tgl.getValue(),
-                        Boolean.TRUE.equals(offsetLoan.getValue()),
+                        doOffset,
                         Boolean.TRUE.equals(includeCrpjak.getValue()),
                         cashAccountCode(cashAcc.getValue()),
-                        alasan.getValue()
+                        alasan.getValue(),
+                        bunga,
+                        Money.of(currentTopUp[0])
                 ), currentActor());
                 dialog.close();
                 showSuccess(res.message());
                 loadList(pager.getCurrentPage(), pager.getPageSize());
                 selectMember(res.member().id());
                 if (onDataChanged != null) onDataChanged.run();
+                openExitInvoiceDialog(res.member().id());
             } catch (DomainException ex) {
                 showError(ex.getMessage());
             }
         });
-        saveBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_ERROR);
         dialog.getFooter().add(cancelBtn, saveBtn);
         dialog.open();
     }

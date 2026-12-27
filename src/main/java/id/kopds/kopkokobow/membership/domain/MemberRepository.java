@@ -19,6 +19,11 @@ public interface MemberRepository {
     void updateSavings(Long memberId, SavingsSnapshot updated);
     void updateStatusAndExitDate(Long memberId, MemberStatus status, LocalDate exitDate, String catatan);
     void insertInitialDues(Long memberId, int fiscalYear, int periodMonth, Money wajib, Money dauk, LocalDate paidDate, Long journalId);
-    void settleAllActiveLoans(Long memberId, Long journalId, LocalDate settleDate);
+    List<ActiveLoanItem> findActiveLoans(Long memberId);
+    List<MemberExitInvoiceData.SettledLoanLine> settleAllActiveLoans(Long memberId, Long journalId, LocalDate settleDate, Money totalBunga);
+    default void settleAllActiveLoans(Long memberId, Long journalId, LocalDate settleDate) {
+        settleAllActiveLoans(memberId, journalId, settleDate, Money.ZERO);
+    }
+    Optional<MemberExitInvoiceData> findExitInvoiceData(Long memberId, String namaKetua, String namaBendahara);
     List<MemberJournalItem> findMemberHistory(Long memberId, int limit);
 }

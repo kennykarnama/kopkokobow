@@ -537,6 +537,36 @@ vaadin-grid::part(row-warn) {
     margin-bottom: 0.75rem;
 }
 
+.kop-offline-banner {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.45rem 1rem;
+    font-size: 0.82rem;
+    font-weight: 500;
+    box-sizing: border-box;
+    border-bottom: 1px solid transparent;
+}
+
+.kop-offline-banner.offline {
+    background: #fef2f2;
+    color: #991b1b;
+    border-bottom-color: #fecaca;
+}
+
+.kop-offline-banner.slow {
+    background: #fffbeb;
+    color: #92400e;
+    border-bottom-color: #fde68a;
+}
+
+/* Hide Vaadin's built-in localhost "Online" status toast so our 3-state DB health UI is the single source of truth */
+vaadin-connection-indicator .v-status-message {
+    display: none !important;
+}
+
 @media print {
     html, body {
         height: auto !important;

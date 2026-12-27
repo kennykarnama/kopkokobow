@@ -1,5 +1,8 @@
 package id.kopds.kopkokobow.reporting.infrastructure;
 
+import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData;
+import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData.SettlementDirection;
+import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData.SettledLoanLine;
 import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
 import id.kopds.kopkokobow.shared.domain.Money;
 import org.springframework.stereotype.Component;
@@ -215,6 +218,170 @@ public class EscPosReceiptFormatter {
     public static String copyLabel(int copyNumber) {
         int idx = Math.max(0, Math.min(COPY_LABELS.length - 1, copyNumber - 1));
         return COPY_LABELS[idx];
+    }
+
+    public String formatMemberExitPreview(MemberExitInvoiceData data, int copyNumber) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(center("KOPERASI SIMPAN PINJAM DANA HIDUP SEJAHTERA")).append('\n');
+        sb.append(center("JL. YOS SUDARSO NO.25 RT/RW 17/05 SEKETENG")).append('\n');
+        sb.append(center("BANJAR SUKA DUKA SUMBAWA")).append('\n');
+        sb.append(LINE_EQ).append('\n');
+        sb.append(center("BUKTI PENYELESAIAN ANGGOTA KELUAR")).append('\n');
+        sb.append(center("BKK: " + sanitize(nonBlank(data.bkkVoucherNo(), "-")))).append('\n');
+        if (data.bkmVoucherNo() != null && !data.bkmVoucherNo().isBlank()) {
+            sb.append(center("BKM: " + sanitize(data.bkmVoucherNo()))).append('\n');
+        }
+        sb.append(LINE_DASH).append('\n');
+        sb.append(kvLine("No. / Nama", String.format("#%03d %s", data.noAnggota(), sanitize(data.nama())))).append('\n');
+        sb.append(kvLine("Tgl Keluar", data.tglKeluar() == null ? "-" : data.tglKeluar().format(DATE_FMT))).append('\n');
+        sb.append(kvLine("Metode", sanitize(nonBlank(data.cashAccountLabel(), "Kas Tunai")))).append('\n');
+        if (data.alasan() != null && !data.alasan().isBlank()) {
+            sb.append(kvLine("Alasan", sanitize(data.alasan()))).append('\n');
+        }
+        sb.append(LINE_DASH).append('\n');
+        sb.append("A. PENGEMBALIAN SIMPANAN:\n");
+        appendExitSavingsLines(sb, data);
+        sb.append(pairLine("Subtotal Simpanan", data.totalSavingsRefunded().formatPlain())).append('\n');
+        if (data.totalLoanDue().isPositive() || !data.settledLoans().isEmpty()) {
+            sb.append(LINE_DASH).append('\n');
+            sb.append("B. PELUNASAN PINJAMAN AKTIF:\n");
+            for (SettledLoanLine l : data.settledLoans()) {
+                sb.append(pairLine("PK " + l.noPk() + " (Pokok)", l.sisaPokokDilunasi().formatPlain())).append('\n');
+                if (l.bungaPelunasan().isPositive()) {
+                    sb.append(pairLine("  Bunga Pelunasan", l.bungaPelunasan().formatPlain())).append('\n');
+                }
+            }
+            if (data.settledLoans().isEmpty()) {
+                sb.append(pairLine("Pokok Pinjaman", data.totalLoanPrincipal().formatPlain())).append('\n');
+                if (data.totalLoanInterest().isPositive()) {
+                    sb.append(pairLine("Bunga Pelunasan", data.totalLoanInterest().formatPlain())).append('\n');
+                }
+            }
+            sb.append(pairLine("Subtotal Pinjaman", data.totalLoanDue().formatPlain())).append('\n');
+        }
+        sb.append(LINE_EQ).append('\n');
+        sb.append(pairLine(exitSummaryLabel(data.direction()), data.netAbsoluteAmount().formatRupiah())).append('\n');
+        sb.append(LINE_EQ).append('\n');
+        sb.append("TERBILANG:\n");
+        for (String w : wrap(data.terbilang(), WIDTH)) {
+            sb.append(w).append('\n');
+        }
+        sb.append('\n');
+        sb.append(center("Bendahara,")).append("\n\n\n");
+        sb.append(center(sanitize(nonBlank(data.namaBendahara(), "I Dewa Putu Ariyoga")))).append('\n');
+        sb.append(LINE_DASH).append('\n');
+        sb.append(center("[" + exitCopyLabel(copyNumber) + "]")).append('\n');
+        return sb.toString();
+    }
+
+    public byte[] formatMemberExitBytes(MemberExitInvoiceData data, int copies, boolean autoCut) {
+        int safeCopies = Math.max(1, Math.min(3, copies));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        write(out, CMD_INIT);
+        for (int c = 1; c <= safeCopies; c++) {
+            write(out, CMD_ALIGN_CENTER);
+            write(out, CMD_BOLD_ON);
+            writeln(out, "KOPERASI SIMPAN PINJAM DANA HIDUP SEJAHTERA");
+            write(out, CMD_BOLD_OFF);
+            writeln(out, "JL. YOS SUDARSO NO.25 RT/RW 17/05 SEKETENG");
+            writeln(out, "BANJAR SUKA DUKA SUMBAWA");
+            writeln(out, LINE_EQ);
+            write(out, CMD_BOLD_ON);
+            write(out, CMD_DBL_HEIGHT_ON);
+            writeln(out, "BUKTI ANGGOTA KELUAR");
+            write(out, CMD_NORMAL_SIZE);
+            writeln(out, "BKK: " + sanitize(nonBlank(data.bkkVoucherNo(), "-")));
+            if (data.bkmVoucherNo() != null && !data.bkmVoucherNo().isBlank()) {
+                writeln(out, "BKM: " + sanitize(data.bkmVoucherNo()));
+            }
+            write(out, CMD_BOLD_OFF);
+            writeln(out, LINE_DASH);
+            write(out, CMD_ALIGN_LEFT);
+            writeln(out, kvLine("No. / Nama", String.format("#%03d %s", data.noAnggota(), sanitize(data.nama()))));
+            writeln(out, kvLine("Tgl Keluar", data.tglKeluar() == null ? "-" : data.tglKeluar().format(DATE_FMT)));
+            writeln(out, kvLine("Metode", sanitize(nonBlank(data.cashAccountLabel(), "Kas Tunai"))));
+            if (data.alasan() != null && !data.alasan().isBlank()) {
+                writeln(out, kvLine("Alasan", sanitize(data.alasan())));
+            }
+            writeln(out, LINE_DASH);
+            StringBuilder items = new StringBuilder();
+            items.append("A. PENGEMBALIAN SIMPANAN:\n");
+            appendExitSavingsLines(items, data);
+            items.append(pairLine("Subtotal Simpanan", data.totalSavingsRefunded().formatPlain())).append('\n');
+            if (data.totalLoanDue().isPositive() || !data.settledLoans().isEmpty()) {
+                items.append(LINE_DASH).append('\n');
+                items.append("B. PELUNASAN PINJAMAN AKTIF:\n");
+                for (SettledLoanLine l : data.settledLoans()) {
+                    items.append(pairLine("PK " + l.noPk() + " (Pokok)", l.sisaPokokDilunasi().formatPlain())).append('\n');
+                    if (l.bungaPelunasan().isPositive()) {
+                        items.append(pairLine("  Bunga Pelunasan", l.bungaPelunasan().formatPlain())).append('\n');
+                    }
+                }
+                if (data.settledLoans().isEmpty()) {
+                    items.append(pairLine("Pokok Pinjaman", data.totalLoanPrincipal().formatPlain())).append('\n');
+                    if (data.totalLoanInterest().isPositive()) {
+                        items.append(pairLine("Bunga Pelunasan", data.totalLoanInterest().formatPlain())).append('\n');
+                    }
+                }
+                items.append(pairLine("Subtotal Pinjaman", data.totalLoanDue().formatPlain())).append('\n');
+            }
+            write(out, items.toString().getBytes(StandardCharsets.US_ASCII));
+            writeln(out, LINE_EQ);
+            write(out, CMD_BOLD_ON);
+            writeln(out, pairLine(exitSummaryLabel(data.direction()), data.netAbsoluteAmount().formatRupiah()));
+            write(out, CMD_BOLD_OFF);
+            writeln(out, LINE_EQ);
+            writeln(out, "TERBILANG:");
+            for (String w : wrap(data.terbilang(), WIDTH)) {
+                writeln(out, w);
+            }
+            writeln(out, "");
+            write(out, CMD_ALIGN_CENTER);
+            writeln(out, "Bendahara,");
+            writeln(out, "\n\n");
+            write(out, CMD_BOLD_ON);
+            writeln(out, sanitize(nonBlank(data.namaBendahara(), "I Dewa Putu Ariyoga")));
+            write(out, CMD_BOLD_OFF);
+            writeln(out, LINE_DASH);
+            writeln(out, "[" + exitCopyLabel(c) + "]");
+            if (autoCut) {
+                write(out, "\n\n\n\n".getBytes(StandardCharsets.US_ASCII));
+                write(out, CMD_FEED_CUT);
+            } else {
+                write(out, "\n\n\n".getBytes(StandardCharsets.US_ASCII));
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private void appendExitSavingsLines(StringBuilder sb, MemberExitInvoiceData data) {
+        addMoneyItem(sb, "Simpanan Pokok", data.simpananPokok(), "", false);
+        addMoneyItem(sb, "Simpanan Wajib", data.simpananWajib(), "", false);
+        addMoneyItem(sb, "SWK", data.swk(), "", false);
+        addMoneyItem(sb, "Simpanan Sukarela", data.simpananSukarela(), "", false);
+        if (data.includeCrpjak()) {
+            addMoneyItem(sb, "APJAK / CRPJAK", data.crpjakDauk(), "", false);
+        }
+    }
+
+    private static String exitSummaryLabel(SettlementDirection dir) {
+        return switch (dir) {
+            case REFUND_TO_MEMBER -> "DIBAYARKAN KE ANGGOTA";
+            case TOPUP_FROM_MEMBER -> "TOP-UP DARI ANGGOTA";
+            case BREAK_EVEN -> "PENYELESAIAN (IMPAS)";
+        };
+    }
+
+    public static String exitCopyLabel(int copyNumber) {
+        return switch (Math.max(1, Math.min(3, copyNumber))) {
+            case 1 -> "LEMBAR 1: ANGGOTA";
+            case 2 -> "LEMBAR 2: BENDAHARA";
+            default -> "LEMBAR 3: SEKRETARIS";
+        };
+    }
+
+    private static String nonBlank(String s, String fallback) {
+        return (s == null || s.isBlank()) ? fallback : s.trim();
     }
 
     public static String fmtPct(double pct) {

@@ -35,7 +35,7 @@ public class LoginView extends Div implements BeforeEnterObserver {
         Div titleWrap = new Div();
         H2 title = new H2("Koperasi DHS");
         title.getStyle().set("margin", "0").set("font-size", "1.35rem");
-        Paragraph sub = new Paragraph("Koperasi Dana Hidup Sejahtera • CockroachDB");
+        Paragraph sub = new Paragraph("Koperasi Dana Hidup Sejahtera (DHS)");
         sub.getStyle().set("margin", "0").set("font-size", "0.82rem").set("color", "var(--kop-muted)");
         titleWrap.add(title, sub);
         brand.add(logo, titleWrap);

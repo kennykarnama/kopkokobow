@@ -22,6 +22,7 @@ import id.kopds.kopkokobow.reporting.application.MonthlyHandoverBundleService;
 import id.kopds.kopkokobow.reporting.application.PeriodGovernanceService;
 import id.kopds.kopkokobow.reporting.application.ReportingQueryService;
 import id.kopds.kopkokobow.reporting.domain.MonthlyBundleOptions;
+import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -52,6 +54,7 @@ class PeriodGovernanceAndTemporalTest {
     @Autowired private ReportingQueryService reportingService;
     @Autowired private PeriodGovernanceService governanceService;
     @Autowired private MonthlyHandoverBundleService bundleService;
+    @Autowired private PdfReportWriter pdfWriter;
     @Autowired private JdbcClient jdbc;
 
     @Test
@@ -161,6 +164,20 @@ class PeriodGovernanceAndTemporalTest {
         assertTrue(actions.contains("JOURNAL_POSTED_IN_REVISION"));
         assertTrue(actions.contains("ATTACHMENT_DELETED"));
         assertTrue(actions.contains("PERIOD_REVISED"));
+
+        // Verify Audit Trail page helpers & PDF export
+        var locks2026 = governanceService.listLocksForYear(2026);
+        assertEquals(12, locks2026.size());
+        assertEquals(LockState.LOCKED, locks2026.get(4).status());
+        assertEquals(2, locks2026.get(4).currentVersion());
+        var filteredLogs = auditLogService.searchLogs(2026, 5, "PERIOD_REVISED", null, null, 50);
+        assertFalse(filteredLogs.isEmpty());
+        assertFalse(auditLogService.listDeletedAttachments(2026).isEmpty());
+        assertFalse(auditLogService.listDistinctActors().isEmpty());
+        byte[] auditPdf = pdfWriter.exportAuditTrail(
+                2026, "Bulan: Mei", governanceService.listAllSnapshots(2026), filteredLogs
+        );
+        assertEquals("%PDF-", new String(auditPdf, 0, 5, StandardCharsets.US_ASCII));
 
         // 3. Snapshot 2026 annual reports BEFORE posting 2027 transactions
         var simp2026Before = reportingService.getNominatifSimpanan(2026).stream()

@@ -59,7 +59,10 @@ public class DatabaseConfig {
             config.setDriverClassName("org.postgresql.Driver");
             config.setMaximumPoolSize(5);
             config.setMinimumIdle(1);
-            config.setConnectionTimeout(15_000);
+            config.setConnectionTimeout(8_000);
+            config.setValidationTimeout(3_000);
+            config.addDataSourceProperty("connectTimeout", "4");
+            config.addDataSourceProperty("socketTimeout", "15");
         } else if (effectiveUrl.startsWith("jdbc:h2:")) {
             config.setDriverClassName("org.h2.Driver");
             config.setMaximumPoolSize(4);

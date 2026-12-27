@@ -1,6 +1,9 @@
 package id.kopds.kopkokobow.membership.infrastructure;
 
+import id.kopds.kopkokobow.membership.domain.ActiveLoanItem;
 import id.kopds.kopkokobow.membership.domain.Member;
+import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData;
+import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData.SettledLoanLine;
 import id.kopds.kopkokobow.membership.domain.MemberJournalItem;
 import id.kopds.kopkokobow.membership.domain.MemberRepository;
 import id.kopds.kopkokobow.membership.domain.MemberStatus;
@@ -18,7 +21,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Repository
@@ -219,20 +224,75 @@ public class JdbcMemberRepository implements MemberRepository {
     }
 
     @Override
-    public void settleAllActiveLoans(Long memberId, Long journalId, LocalDate settleDate) {
-        record ActiveLoan(Long id, long sisaPokok) {}
-        List<ActiveLoan> activeLoans = jdbc.sql("""
-                SELECT id, sisa_pokok FROM loans WHERE member_id = :mid AND status = 'BERJALAN'
+    public List<ActiveLoanItem> findActiveLoans(Long memberId) {
+        return jdbc.sql("""
+                SELECT id, no_pk, loan_type, pokok_awal, tgl_realisasi, tenor_bulan,
+                       suku_bunga_persen, atb_bulanan, sisa_pokok, status
+                FROM loans
+                WHERE member_id = :mid AND status = 'BERJALAN'
+                ORDER BY tgl_realisasi ASC, id ASC
                 """)
                 .param("mid", memberId)
-                .query((rs, rowNum) -> new ActiveLoan(rs.getLong("id"), rs.getLong("sisa_pokok")))
+                .query((rs, rowNum) -> {
+                    String tgl = rs.getString("tgl_realisasi");
+                    return new ActiveLoanItem(
+                            rs.getLong("id"),
+                            rs.getString("no_pk"),
+                            rs.getString("loan_type"),
+                            Money.of(rs.getLong("pokok_awal")),
+                            tgl == null || tgl.isBlank() ? null : LocalDate.parse(tgl),
+                            rs.getInt("tenor_bulan"),
+                            rs.getDouble("suku_bunga_persen"),
+                            Money.of(rs.getLong("atb_bulanan")),
+                            Money.of(rs.getLong("sisa_pokok")),
+                            rs.getString("status")
+                    );
+                })
+                .list();
+    }
+
+    @Override
+    public List<SettledLoanLine> settleAllActiveLoans(Long memberId, Long journalId, LocalDate settleDate, Money totalBunga) {
+        record ActiveLoan(Long id, String noPk, long pokokAwal, long sisaPokok) {}
+        List<ActiveLoan> activeLoans = jdbc.sql("""
+                SELECT id, no_pk, pokok_awal, sisa_pokok
+                FROM loans
+                WHERE member_id = :mid AND status = 'BERJALAN'
+                ORDER BY tgl_realisasi ASC, id ASC
+                """)
+                .param("mid", memberId)
+                .query((rs, rowNum) -> new ActiveLoan(
+                        rs.getLong("id"),
+                        rs.getString("no_pk"),
+                        rs.getLong("pokok_awal"),
+                        rs.getLong("sisa_pokok")
+                ))
                 .list();
 
-        for (ActiveLoan loan : activeLoans) {
+        long bungaTotal = totalBunga == null ? 0L : Math.max(0L, totalBunga.rupiah());
+        long sumSisa = activeLoans.stream().mapToLong(ActiveLoan::sisaPokok).sum();
+        long remainingBunga = bungaTotal;
+        List<SettledLoanLine> settled = new ArrayList<>();
+
+        for (int i = 0; i < activeLoans.size(); i++) {
+            ActiveLoan loan = activeLoans.get(i);
+            long allocatedBunga;
+            if (bungaTotal == 0L || activeLoans.isEmpty()) {
+                allocatedBunga = 0L;
+            } else if (i == activeLoans.size() - 1) {
+                allocatedBunga = remainingBunga;
+            } else if (sumSisa > 0L) {
+                allocatedBunga = Math.round((double) bungaTotal * loan.sisaPokok() / sumSisa);
+                allocatedBunga = Math.min(remainingBunga, allocatedBunga);
+            } else {
+                allocatedBunga = 0L;
+            }
+            remainingBunga -= allocatedBunga;
+
             jdbc.sql("""
                     INSERT INTO loan_payments (loan_id, journal_id, tgl_bayar, fiscal_year, period_month,
                                                bayar_pokok, bayar_bunga, atb_tercatat, sisa_setelah, is_pelunasan, status)
-                    VALUES (:lid, :jid, :tgl, :fy, :pm, :pokok, 0, 0, 0, 1, 'POSTED')
+                    VALUES (:lid, :jid, :tgl, :fy, :pm, :pokok, :bunga, 0, 0, 1, 'POSTED')
                     """)
                     .param("lid", loan.id())
                     .param("jid", journalId)
@@ -240,12 +300,184 @@ public class JdbcMemberRepository implements MemberRepository {
                     .param("fy", settleDate.getYear())
                     .param("pm", settleDate.getMonthValue())
                     .param("pokok", loan.sisaPokok())
+                    .param("bunga", allocatedBunga)
                     .update();
 
             jdbc.sql("UPDATE loans SET sisa_pokok = 0, status = 'LUNAS' WHERE id = :lid")
                     .param("lid", loan.id())
                     .update();
+
+            settled.add(new SettledLoanLine(
+                    loan.noPk(),
+                    Money.of(loan.pokokAwal()),
+                    Money.of(loan.sisaPokok()),
+                    Money.of(allocatedBunga)
+            ));
         }
+        return settled;
+    }
+
+    @Override
+    public Optional<MemberExitInvoiceData> findExitInvoiceData(Long memberId, String namaKetua, String namaBendahara) {
+        Optional<Member> memberOpt = findById(memberId);
+        if (memberOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        Member m = memberOpt.get();
+        if (m.status() != MemberStatus.KELUAR) {
+            return Optional.empty();
+        }
+
+        String refId = String.valueOf(memberId);
+        record JournalHeader(Long id, String voucherNo, String entryDate, String createdBy) {}
+
+        Optional<JournalHeader> bkkOpt = jdbc.sql("""
+                SELECT id, voucher_no, entry_date, created_by
+                FROM journals
+                WHERE reference_type = 'MEMBER' AND reference_id = :rid
+                  AND journal_type = 'MEMBER_RESIGNATION' AND status = 'POSTED'
+                ORDER BY id DESC
+                LIMIT 1
+                """)
+                .param("rid", refId)
+                .query((rs, rowNum) -> new JournalHeader(
+                        rs.getLong("id"), rs.getString("voucher_no"),
+                        rs.getString("entry_date"), rs.getString("created_by")
+                ))
+                .optional();
+
+        Optional<JournalHeader> bkmOpt = jdbc.sql("""
+                SELECT id, voucher_no, entry_date, created_by
+                FROM journals
+                WHERE reference_type = 'MEMBER' AND reference_id = :rid
+                  AND journal_type = 'MEMBER_RESIGNATION_SETTLEMENT' AND status = 'POSTED'
+                ORDER BY id DESC
+                LIMIT 1
+                """)
+                .param("rid", refId)
+                .query((rs, rowNum) -> new JournalHeader(
+                        rs.getLong("id"), rs.getString("voucher_no"),
+                        rs.getString("entry_date"), rs.getString("created_by")
+                ))
+                .optional();
+
+        long pokok = 0L, wajib = 0L, swk = 0L, sukarela = 0L, crpjak = 0L;
+        boolean includeCrpjak = false;
+        long loanPrincipal = 0L, loanInterest = 0L;
+        String cashCode = "1101";
+
+        if (bkkOpt.isPresent()) {
+            List<Map<String, Object>> lines = jdbc.sql("""
+                    SELECT account_code, debit, credit FROM journal_lines WHERE journal_id = :jid
+                    """)
+                    .param("jid", bkkOpt.get().id())
+                    .query().listOfRows();
+            for (Map<String, Object> row : lines) {
+                String code = String.valueOf(row.get("account_code"));
+                long dr = ((Number) row.get("debit")).longValue();
+                long cr = ((Number) row.get("credit")).longValue();
+                switch (code) {
+                    case "3101" -> pokok += dr;
+                    case "3102" -> wajib += dr;
+                    case "3103" -> swk += dr;
+                    case "2101" -> sukarela += dr;
+                    case "2201" -> {
+                        crpjak += dr;
+                        if (dr > 0) includeCrpjak = true;
+                    }
+                    case "1201" -> {
+                        if (bkmOpt.isEmpty() && cr > 0) loanPrincipal += cr;
+                    }
+                    case "1101", "1102" -> {
+                        if (cr > 0) cashCode = code;
+                    }
+                    default -> { }
+                }
+            }
+        }
+
+        if (bkmOpt.isPresent()) {
+            List<Map<String, Object>> lines = jdbc.sql("""
+                    SELECT account_code, debit, credit FROM journal_lines WHERE journal_id = :jid
+                    """)
+                    .param("jid", bkmOpt.get().id())
+                    .query().listOfRows();
+            for (Map<String, Object> row : lines) {
+                String code = String.valueOf(row.get("account_code"));
+                long dr = ((Number) row.get("debit")).longValue();
+                long cr = ((Number) row.get("credit")).longValue();
+                if ("1201".equals(code)) loanPrincipal += cr;
+                else if ("4101".equals(code)) loanInterest += cr;
+                else if (("1101".equals(code) || "1102".equals(code)) && dr > 0) cashCode = code;
+            }
+        }
+
+        Long loanJournalId = bkmOpt.map(JournalHeader::id).orElse(bkkOpt.map(JournalHeader::id).orElse(null));
+        List<SettledLoanLine> settledLoans = loanJournalId == null ? List.of() : jdbc.sql("""
+                SELECT l.no_pk, l.pokok_awal, lp.bayar_pokok, lp.bayar_bunga
+                FROM loan_payments lp
+                JOIN loans l ON l.id = lp.loan_id
+                WHERE lp.journal_id = :jid AND lp.status = 'POSTED'
+                ORDER BY lp.id ASC
+                """)
+                .param("jid", loanJournalId)
+                .query((rs, rowNum) -> new SettledLoanLine(
+                        rs.getString("no_pk"),
+                        Money.of(rs.getLong("pokok_awal")),
+                        Money.of(rs.getLong("bayar_pokok")),
+                        Money.of(rs.getLong("bayar_bunga"))
+                ))
+                .list();
+
+        String alasan = extractExitReason(m.catatan());
+        String cashLabel = "1102".equals(cashCode) ? "Bank BRI" : "Kas Tunai";
+        String processedBy = bkkOpt.map(JournalHeader::createdBy)
+                .orElse(bkmOpt.map(JournalHeader::createdBy).orElse("-"));
+        LocalDate exitDate = m.tglKeluar();
+        if (exitDate == null) {
+            String ds = bkkOpt.map(JournalHeader::entryDate).orElse(bkmOpt.map(JournalHeader::entryDate).orElse(null));
+            exitDate = ds == null || ds.isBlank() ? LocalDate.now() : LocalDate.parse(ds);
+        }
+
+        return Optional.of(new MemberExitInvoiceData(
+                m.id(),
+                m.noAnggota().value(),
+                m.nama(),
+                m.noHp(),
+                m.tempatTinggal(),
+                m.tglGabung(),
+                exitDate,
+                alasan,
+                bkkOpt.map(JournalHeader::voucherNo).orElse(null),
+                bkmOpt.map(JournalHeader::voucherNo).orElse(null),
+                cashCode,
+                cashLabel,
+                Money.of(pokok),
+                Money.of(wajib),
+                Money.of(swk),
+                Money.of(sukarela),
+                Money.of(crpjak),
+                includeCrpjak,
+                settledLoans,
+                Money.of(loanPrincipal),
+                Money.of(loanInterest),
+                namaKetua == null || namaKetua.isBlank() ? "I Gede Suweca" : namaKetua,
+                namaBendahara == null || namaBendahara.isBlank() ? "I Dewa Putu Ariyoga" : namaBendahara,
+                processedBy
+        ));
+    }
+
+    private String extractExitReason(String catatan) {
+        if (catatan == null || catatan.isBlank()) return "";
+        String[] parts = catatan.split("\\|");
+        for (int i = parts.length - 1; i >= 0; i--) {
+            String p = parts[i].trim();
+            if (p.startsWith("Keluar tgl ")) {
+                int idx = p.indexOf(':');
+                return idx >= 0 && idx + 1 < p.length() ? p.substring(idx + 1).trim() : "";
+            }
+        }
+        return "";
     }
 
     @Override

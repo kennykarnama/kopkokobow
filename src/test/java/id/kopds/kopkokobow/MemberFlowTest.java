@@ -9,8 +9,14 @@ import id.kopds.kopkokobow.membership.application.MembershipService.RegisterMemb
 import id.kopds.kopkokobow.membership.application.MembershipService.ResignMemberCmd;
 import id.kopds.kopkokobow.membership.application.MembershipService.WithdrawSukarelaCmd;
 import id.kopds.kopkokobow.membership.domain.Member;
+import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData;
+import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData.SettlementDirection;
 import id.kopds.kopkokobow.membership.domain.MemberStatus;
 import id.kopds.kopkokobow.reporting.application.DashboardSummaryQueryService.MemberSearchBy;
+import id.kopds.kopkokobow.reporting.application.ReportingQueryService;
+import id.kopds.kopkokobow.reporting.domain.TabelarisRow;
+import id.kopds.kopkokobow.reporting.infrastructure.EscPosReceiptFormatter;
+import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 import org.junit.jupiter.api.Test;
@@ -19,7 +25,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -32,6 +40,15 @@ class MemberFlowTest {
 
     @Autowired
     private AccountingService accountingService;
+
+    @Autowired
+    private ReportingQueryService reportingService;
+
+    @Autowired
+    private PdfReportWriter pdfWriter;
+
+    @Autowired
+    private EscPosReceiptFormatter escPosFormatter;
 
     @Autowired
     private JdbcClient jdbc;
@@ -111,6 +128,10 @@ class MemberFlowTest {
                 m2Id, LocalDate.of(2026, 4, 1), false, false, AccountCode.KAS_TUNAI.code(), "Pindah kota"
         ), "bendahara"));
 
+        long kasBeforeResign2 = accountingService.getAccountBalances(2026).getOrDefault("1101", Money.ZERO).rupiah();
+        long tabMasukBefore2 = sumTabelaris(2026, 4, true);
+        long tabKeluarBefore2 = sumTabelaris(2026, 4, false);
+
         MemberActionResult resigned = membershipService.processResignation(new ResignMemberCmd(
                 m2Id, LocalDate.of(2026, 4, 1), true, false, AccountCode.KAS_TUNAI.code(), "Pindah kota"
         ), "bendahara");
@@ -119,6 +140,105 @@ class MemberFlowTest {
         assertEquals(Money.ZERO, resigned.member().activeLoanPrincipal());
         assertEquals(Money.of(3_000_000), resigned.netAmount()); // 5.000.000 - 2.000.000 offset
         assertBalanced();
+
+        long kasAfterResign2 = accountingService.getAccountBalances(2026).getOrDefault("1101", Money.ZERO).rupiah();
+        long tabMasukAfter2 = sumTabelaris(2026, 4, true);
+        long tabKeluarAfter2 = sumTabelaris(2026, 4, false);
+        assertEquals(-3_000_000L, kasAfterResign2 - kasBeforeResign2);
+        assertEquals(2_000_000L, tabMasukAfter2 - tabMasukBefore2);
+        assertEquals(5_000_000L, tabKeluarAfter2 - tabKeluarBefore2);
+        assertEquals(kasAfterResign2 - kasBeforeResign2, (tabMasukAfter2 - tabMasukBefore2) - (tabKeluarAfter2 - tabKeluarBefore2));
+        List<TabelarisRow> keluarApr = reportingService.getTabelarisKasKeluar(2026, 4);
+        assertTrue(keluarApr.stream().anyMatch(r -> r.description() != null && r.description().contains("Keluar anggota a/n: SARI RESIGN")));
+
+        MemberExitInvoiceData inv2 = membershipService.getExitInvoiceData(m2Id, "I Dewa Putu Ariyoga").orElseThrow();
+        assertEquals(SettlementDirection.REFUND_TO_MEMBER, inv2.direction());
+        assertEquals(Money.of(5_000_000), inv2.totalSavingsRefunded());
+        assertEquals(Money.of(2_000_000), inv2.totalLoanDue());
+        assertEquals(Money.of(3_000_000), inv2.netCashToMember());
+        assertNotNull(inv2.bkkVoucherNo());
+        assertNotNull(inv2.bkmVoucherNo());
+        assertValidPdf(pdfWriter.exportMemberExitInvoice(inv2));
+        assertValidPdf(pdfWriter.exportMemberExitThermal80mm(inv2, 2));
+        assertTrue(escPosFormatter.formatMemberExitBytes(inv2, 1, true).length > 100);
+        assertTrue(escPosFormatter.formatMemberExitPreview(inv2, 1).contains("DIBAYARKAN KE ANGGOTA"));
+
+        // 5b. Resignation with Savings < Loan + Bunga (member pays savings + extra top-up cash)
+        MemberActionResult regTopUp = membershipService.registerMember(new RegisterMemberCmd(
+                904, 904, "Wayan Topup", "081200000904", "Gianyar", LocalDate.of(2026, 3, 16),
+                Money.of(100_000), Money.of(1_000_000), Money.of(200_000), Money.of(500_000),
+                AccountCode.KAS_TUNAI.code(), ""
+        ), "bendahara"); // total refundable with APJAK/CRPJAK = 1.800.000
+        Long m4Id = regTopUp.member().id();
+        insertTestLoan("PK-TEST-904", m4Id, 3_000_000L);
+        Money bungaTopUp = Money.of(45_000); // total loan due = 3.045.000; shortfall = 1.245.000
+
+        // Must fail without top-up or with wrong top-up
+        assertThrows(DomainException.class, () -> membershipService.processResignation(new ResignMemberCmd(
+                m4Id, LocalDate.of(2026, 4, 2), true, true, AccountCode.KAS_TUNAI.code(), "Tutup usaha", bungaTopUp, Money.ZERO
+        ), "bendahara"));
+        assertThrows(DomainException.class, () -> membershipService.processResignation(new ResignMemberCmd(
+                m4Id, LocalDate.of(2026, 4, 2), true, true, AccountCode.KAS_TUNAI.code(), "Tutup usaha", bungaTopUp, Money.of(1_000_000)
+        ), "bendahara"));
+
+        long kasBefore4 = accountingService.getAccountBalances(2026).getOrDefault("1101", Money.ZERO).rupiah();
+        long tabMasukBefore4 = sumTabelaris(2026, 4, true);
+        long tabKeluarBefore4 = sumTabelaris(2026, 4, false);
+
+        MemberActionResult topUpRes = membershipService.processResignation(new ResignMemberCmd(
+                m4Id, LocalDate.of(2026, 4, 2), true, true, AccountCode.KAS_TUNAI.code(), "Tutup usaha",
+                bungaTopUp, Money.of(1_245_000)
+        ), "bendahara");
+        assertEquals(MemberStatus.KELUAR, topUpRes.member().status());
+        assertEquals(Money.ZERO, topUpRes.member().activeLoanPrincipal());
+        assertEquals(Money.of(1_245_000), topUpRes.netAmount());
+        assertBalanced();
+
+        long kasAfter4 = accountingService.getAccountBalances(2026).getOrDefault("1101", Money.ZERO).rupiah();
+        long tabMasukAfter4 = sumTabelaris(2026, 4, true);
+        long tabKeluarAfter4 = sumTabelaris(2026, 4, false);
+        assertEquals(1_245_000L, kasAfter4 - kasBefore4);
+        assertEquals(3_045_000L, tabMasukAfter4 - tabMasukBefore4);
+        assertEquals(1_800_000L, tabKeluarAfter4 - tabKeluarBefore4);
+        assertEquals(kasAfter4 - kasBefore4, (tabMasukAfter4 - tabMasukBefore4) - (tabKeluarAfter4 - tabKeluarBefore4));
+
+        MemberExitInvoiceData inv4 = membershipService.getExitInvoiceData(m4Id, "I Dewa Putu Ariyoga").orElseThrow();
+        assertEquals(SettlementDirection.TOPUP_FROM_MEMBER, inv4.direction());
+        assertTrue(inv4.includeCrpjak());
+        assertEquals(Money.of(1_800_000), inv4.totalSavingsRefunded());
+        assertEquals(Money.of(3_045_000), inv4.totalLoanDue());
+        assertEquals(Money.of(1_245_000), inv4.memberTopUpCash());
+        assertEquals(1, inv4.settledLoans().size());
+        assertEquals(bungaTopUp, inv4.settledLoans().getFirst().bungaPelunasan());
+        assertValidPdf(pdfWriter.exportMemberExitInvoice(inv4));
+        assertValidPdf(pdfWriter.exportMemberExitThermal80mm(inv4, 1));
+        assertTrue(escPosFormatter.formatMemberExitPreview(inv4, 1).contains("TOP-UP DARI ANGGOTA"));
+
+        // 5c. Resignation break-even (Savings == Loan == 2.000.000): both Tabelaris sides still show gross 2.000.000
+        MemberActionResult regEven = membershipService.registerMember(new RegisterMemberCmd(
+                905, 905, "Kadek Impas", "081200000905", "Tabanan", LocalDate.of(2026, 3, 17),
+                Money.of(100_000), Money.of(1_900_000), Money.ZERO, Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), ""
+        ), "bendahara");
+        Long m5Id = regEven.member().id();
+        insertTestLoan("PK-TEST-905", m5Id, 2_000_000L);
+
+        long kasBefore5 = accountingService.getAccountBalances(2026).getOrDefault("1101", Money.ZERO).rupiah();
+        long tabMasukBefore5 = sumTabelaris(2026, 4, true);
+        long tabKeluarBefore5 = sumTabelaris(2026, 4, false);
+
+        MemberActionResult evenRes = membershipService.processResignation(new ResignMemberCmd(
+                m5Id, LocalDate.of(2026, 4, 3), true, true, AccountCode.KAS_TUNAI.code(), "Impas"
+        ), "bendahara");
+        assertEquals(Money.ZERO, evenRes.netAmount());
+        assertBalanced();
+
+        assertEquals(0L, accountingService.getAccountBalances(2026).getOrDefault("1101", Money.ZERO).rupiah() - kasBefore5);
+        assertEquals(2_000_000L, sumTabelaris(2026, 4, true) - tabMasukBefore5);
+        assertEquals(2_000_000L, sumTabelaris(2026, 4, false) - tabKeluarBefore5);
+        MemberExitInvoiceData inv5 = membershipService.getExitInvoiceData(m5Id, "I Dewa Putu Ariyoga").orElseThrow();
+        assertEquals(SettlementDirection.BREAK_EVEN, inv5.direction());
+        assertValidPdf(pdfWriter.exportMemberExitInvoice(inv5));
 
         // 6. Death claim with CRPPU loan cover + CRPJAK santunan
         MemberActionResult reg3 = membershipService.registerMember(new RegisterMemberCmd(
@@ -162,6 +282,19 @@ class MemberFlowTest {
                 .param("pokok", sisaPokok)
                 .param("atb", sisaPokok / 20)
                 .update();
+    }
+
+    private long sumTabelaris(int fiscalYear, int month, boolean masuk) {
+        List<TabelarisRow> rows = masuk
+                ? reportingService.getTabelarisKasMasuk(fiscalYear, month)
+                : reportingService.getTabelarisKasKeluar(fiscalYear, month);
+        return rows.stream().mapToLong(r -> r.cashAmount().rupiah()).sum();
+    }
+
+    private void assertValidPdf(byte[] bytes) {
+        assertNotNull(bytes);
+        assertTrue(bytes.length > 500, "PDF terlalu kecil: " + bytes.length);
+        assertEquals("%PDF-", new String(bytes, 0, 5, StandardCharsets.US_ASCII));
     }
 
     private void assertBalanced() {

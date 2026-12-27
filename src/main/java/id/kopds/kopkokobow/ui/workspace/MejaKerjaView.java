@@ -421,7 +421,9 @@ public class MejaKerjaView extends VerticalLayout {
             tabBody.add(pinjamanView);
         } else {
             if (anggotaView == null) {
-                anggotaView = new AnggotaView(membershipService, policyService, authContext);
+                anggotaView = new AnggotaView(
+                        membershipService, policyService, pdfWriter, thermalPrinterService, authContext
+                );
                 anggotaView.enableEmbeddedMode(
                         this::jumpToLoketMember,
                         this::jumpToPinjamanMember,

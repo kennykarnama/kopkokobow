@@ -22,6 +22,8 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -78,6 +80,34 @@ public class PeriodGovernanceService {
             return new PeriodLockStatus(fiscalYear, month, LockState.OPEN, 0, null, null, null);
         }
         return rows.getFirst();
+    }
+
+    public List<PeriodLockStatus> listLocksForYear(int fiscalYear) {
+        List<PeriodLockStatus> rows = jdbc.sql("""
+                SELECT fiscal_year, period_month, status, current_version, last_reason, updated_by, updated_at
+                FROM period_locks
+                WHERE fiscal_year = :fy
+                """)
+                .param("fy", fiscalYear)
+                .query((rs, rowNum) -> new PeriodLockStatus(
+                        rs.getInt("fiscal_year"),
+                        rs.getInt("period_month"),
+                        LockState.valueOf(rs.getString("status")),
+                        rs.getInt("current_version"),
+                        rs.getString("last_reason"),
+                        rs.getString("updated_by"),
+                        rs.getString("updated_at")
+                ))
+                .list();
+        Map<Integer, PeriodLockStatus> byMonth = new HashMap<>();
+        for (PeriodLockStatus row : rows) {
+            byMonth.put(row.periodMonth(), row);
+        }
+        List<PeriodLockStatus> result = new ArrayList<>(12);
+        for (int m = 1; m <= 12; m++) {
+            result.add(byMonth.getOrDefault(m, new PeriodLockStatus(fiscalYear, m, LockState.OPEN, 0, null, null, null)));
+        }
+        return result;
     }
 
     public List<PeriodSnapshotSummary> listVersionsForPeriod(int fiscalYear, int month) {

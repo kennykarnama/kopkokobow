@@ -5,6 +5,7 @@ import id.kopds.kopkokobow.lending.domain.LoanApplication;
 import id.kopds.kopkokobow.membership.domain.ActiveLoanItem;
 import id.kopds.kopkokobow.membership.domain.LoketReceiptSummary;
 import id.kopds.kopkokobow.membership.domain.Member;
+import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData;
 import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig;
 import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig.ConnectionMode;
 import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
@@ -139,6 +140,16 @@ public class ThermalPrinterService {
     public void printEscPos(ThermalReceiptData data, int copies, boolean showAll11Items) {
         ThermalPrinterConfig cfg = loadConfig();
         byte[] bytes = formatter.formatBytes(data, copies, showAll11Items, cfg.autoCut());
+        sendRawBytes(cfg, bytes);
+    }
+
+    public String previewMemberExitText(MemberExitInvoiceData data, int copyNumber) {
+        return formatter.formatMemberExitPreview(data, copyNumber);
+    }
+
+    public void printMemberExitEscPos(MemberExitInvoiceData data, int copies) {
+        ThermalPrinterConfig cfg = loadConfig();
+        byte[] bytes = formatter.formatMemberExitBytes(data, copies, cfg.autoCut());
         sendRawBytes(cfg, bytes);
     }
 

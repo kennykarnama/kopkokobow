@@ -975,9 +975,12 @@ public class PembukuanLaporanView extends VerticalLayout {
         tglBukuPicker.setWidth("165px");
 
         Checkbox blankModeCb = new Checkbox("Mode Blangko Kosong (kolom 7–12 kosong untuk tulis tangan)");
+        Div blankWrap = new Div(blankModeCb);
+        blankWrap.getStyle().set("margin", "0.65rem 0 1rem 0");
         TextField extraNbField = new TextField("Catatan NB Tambahan (opsional)");
         extraNbField.setPlaceholder("Mis. NB tambahan di bawah tabel halaman terakhir...");
         extraNbField.setWidthFull();
+        extraNbField.getStyle().set("margin-top", "0.35rem");
 
         HorizontalLayout formRow = new HorizontalLayout(bulanCombo, noBuktiField, tglBayarPicker, tglBukuPicker);
         formRow.setWidthFull();
@@ -1098,7 +1101,7 @@ public class PembukuanLaporanView extends VerticalLayout {
         blankModeCb.addValueChangeListener(e -> rebuildPreview.run());
 
         rebuildPreview.run();
-        card.add(heading, sub, formRow, extraNbField, blankModeCb, contentWrap);
+        card.add(heading, sub, formRow, extraNbField, blankWrap, contentWrap);
         panelBuktiKas.add(card);
     }
 
@@ -1144,6 +1147,8 @@ public class PembukuanLaporanView extends VerticalLayout {
         startPageField.setWidth("150px");
 
         Checkbox blankModeCb = new Checkbox("Mode Blangko Kosong (baris 1–15 kosong untuk tulis tangan)");
+        Div blankWrap = new Div(blankModeCb);
+        blankWrap.getStyle().set("margin", "0.65rem 0 1rem 0");
 
         HorizontalLayout formRow = new HorizontalLayout(bulanCombo, kotaField, tglTtdPicker, bendaharaField, startPageField);
         formRow.setWidthFull();
@@ -1244,7 +1249,7 @@ public class PembukuanLaporanView extends VerticalLayout {
         blankModeCb.addValueChangeListener(e -> rebuildPreview.run());
 
         rebuildPreview.run();
-        card.add(heading, sub, formRow, blankModeCb, contentWrap);
+        card.add(heading, sub, formRow, blankWrap, contentWrap);
         panelDaftarPeminjam.add(card);
     }
 
