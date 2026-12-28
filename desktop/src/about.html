@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline';">
+  <title>Tentang Koperasi DHS</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      padding: 20px 22px 18px;
+      user-select: none;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    .header img {
+      width: 56px;
+      height: 56px;
+      object-fit: contain;
+    }
+    .title-wrap h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .version-pill {
+      display: inline-block;
+      margin-top: 4px;
+      background: #dbeafe;
+      color: #1e40af;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .info-card, .update-card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
+    .info-grid {
+      display: grid;
+      grid-template-columns: 126px 1fr;
+      row-gap: 6px;
+      column-gap: 10px;
+      font-size: 12px;
+    }
+    .info-label {
+      color: #64748b;
+      font-weight: 500;
+    }
+    .info-val {
+      color: #0f172a;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      word-break: break-all;
+      user-select: text;
+    }
+    .update-title {
+      font-size: 12px;
+      font-weight: 700;
+      margin: 0 0 6px;
+      color: #0f172a;
+    }
+    .update-status {
+      font-size: 12px;
+      color: #334155;
+      line-height: 1.4;
+      min-height: 18px;
+    }
+    .update-status.ok { color: #15803d; }
+    .update-status.err { color: #b91c1c; }
+    .update-status.avail { color: #1d4ed8; font-weight: 600; }
+    .notes-box {
+      display: none;
+      margin-top: 8px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 11px;
+      color: #334155;
+      max-height: 80px;
+      overflow: auto;
+      white-space: pre-wrap;
+      user-select: text;
+    }
+    .notes-box.visible { display: block; }
+    .progress-wrap {
+      display: none;
+      margin-top: 8px;
+      height: 8px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .progress-wrap.visible { display: block; }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: #1d4ed8;
+      transition: width 0.2s ease;
+    }
+    .update-actions {
+      margin-top: 10px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .copy-right {
+      font-size: 11px;
+      color: #64748b;
+    }
+    .footer-btns {
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #f1f5f9; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    button.primary {
+      background: #1d4ed8;
+      border-color: #1d4ed8;
+      color: #ffffff;
+    }
+    button.primary:hover { background: #1e40af; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <img src="../assets/koperasi-dhs-logo.png" alt="Logo Koperasi DHS">
+    <div class="title-wrap">
+      <h1>Koperasi Dana Hidup Sejahtera</h1>
+      <span class="version-pill" id="versionPill">v-</span>
+    </div>
+  </div>
+
+  <div class="info-card">
+    <div class="info-grid">
+      <div class="info-label">Versi Aplikasi</div><div class="info-val" id="appVersion">-</div>
+      <div class="info-label">Versi Backend</div><div class="info-val" id="backendVersion">-</div>
+      <div class="info-label">Runtime</div><div class="info-val" id="runtimeInfo">-</div>
+      <div class="info-label">Sistem</div><div class="info-val" id="osInfo">-</div>
+      <div class="info-label">Database Aktif</div><div class="info-val" id="dbUrl">-</div>
+      <div class="info-label">Server Pembaruan</div><div class="info-val" id="updateUrl">-</div>
+    </div>
+  </div>
+
+  <div class="update-card">
+    <div class="update-title">Pembaruan Aplikasi (GCS)</div>
+    <div class="update-status" id="updateStatus">Belum diperiksa.</div>
+    <div class="notes-box" id="notesBox"></div>
+    <div class="progress-wrap" id="progressWrap"><div class="progress-bar" id="progressBar"></div></div>
+    <div class="update-actions">
+      <button id="checkBtn" type="button">Periksa Pembaruan</button>
+      <button id="downloadBtn" class="primary hidden" type="button">Unduh Pembaruan</button>
+      <button id="installBtn" class="primary hidden" type="button">Pasang &amp; Mulai Ulang</button>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="copy-right">&copy; 2026 Koperasi DHS</div>
+    <div class="footer-btns">
+      <button id="copyBtn" type="button">Salin Info Sistem</button>
+      <button id="closeBtn" type="button">Tutup</button>
+    </div>
+  </div>
+
+  <script>
+    const versionPill = document.getElementById('versionPill');
+    const appVersionEl = document.getElementById('appVersion');
+    const backendVersionEl = document.getElementById('backendVersion');
+    const runtimeInfoEl = document.getElementById('runtimeInfo');
+    const osInfoEl = document.getElementById('osInfo');
+    const dbUrlEl = document.getElementById('dbUrl');
+    const updateUrlEl = document.getElementById('updateUrl');
+    const updateStatusEl = document.getElementById('updateStatus');
+    const notesBox = document.getElementById('notesBox');
+    const progressWrap = document.getElementById('progressWrap');
+    const progressBar = document.getElementById('progressBar');
+    const checkBtn = document.getElementById('checkBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const installBtn = document.getElementById('installBtn');
+    const copyBtn = document.getElementById('copyBtn');
+    const closeBtn = document.getElementById('closeBtn');
+
+    let latestAboutInfo = null;
+
+    function renderUpdateState(state) {
+      if (!state) return;
+      updateStatusEl.className = 'update-status';
+      downloadBtn.classList.add('hidden');
+      installBtn.classList.add('hidden');
+      progressWrap.classList.remove('visible');
+      checkBtn.disabled = false;
+
+      if (state.status === 'checking') {
+        checkBtn.disabled = true;
+        updateStatusEl.textContent = state.message || 'Memeriksa pembaruan...';
+      } else if (state.status === 'available') {
+        updateStatusEl.classList.add('avail');
+        updateStatusEl.textContent = state.message || `Pembaruan tersedia: v${state.latestVersion}`;
+        downloadBtn.classList.remove('hidden');
+        downloadBtn.textContent = state.mode === 'electron-updater'
+          ? 'Unduh & Pasang'
+          : 'Unduh Pembaruan';
+      } else if (state.status === 'downloading') {
+        checkBtn.disabled = true;
+        progressWrap.classList.add('visible');
+        progressBar.style.width = `${state.percent || 0}%`;
+        updateStatusEl.textContent = state.message || `Mengunduh... ${state.percent || 0}%`;
+      } else if (state.status === 'downloaded') {
+        updateStatusEl.classList.add('ok');
+        updateStatusEl.textContent = state.message || 'Pembaruan siap dipasang.';
+        installBtn.classList.remove('hidden');
+      } else if (state.status === 'not-available') {
+        updateStatusEl.classList.add('ok');
+        updateStatusEl.textContent = state.message || `Anda sudah menggunakan versi terbaru.`;
+      } else if (state.status === 'error') {
+        updateStatusEl.classList.add('err');
+        updateStatusEl.textContent = state.message || 'Gagal memeriksa pembaruan.';
+      } else {
+        updateStatusEl.textContent = 'Klik "Periksa Pembaruan" untuk mengecek rilis terbaru.';
+      }
+
+      if (state.releaseNotes) {
+        notesBox.textContent = state.releaseNotes;
+        notesBox.classList.add('visible');
+      } else {
+        notesBox.classList.remove('visible');
+      }
+    }
+
+    (async () => {
+      try {
+        const info = await window.kopdsDesktop.getAboutInfo();
+        latestAboutInfo = info;
+        versionPill.textContent = `v${info.appVersion}`;
+        appVersionEl.textContent = info.appVersion;
+        backendVersionEl.textContent = info.backendVersion || '-';
+        runtimeInfoEl.textContent = `Electron ${info.electronVersion} / Chromium ${info.chromeVersion} / Node ${info.nodeVersion}`;
+        osInfoEl.textContent = `${info.platform} (${info.arch})`;
+        dbUrlEl.textContent = info.maskedDbUrl || '(belum dikonfigurasi)';
+        updateUrlEl.textContent = info.updateUrl || '-';
+        renderUpdateState(info.updateState);
+      } catch (err) {
+        updateStatusEl.classList.add('err');
+        updateStatusEl.textContent = 'Gagal memuat info aplikasi: ' + (err && err.message ? err.message : err);
+      }
+    })();
+
+    window.kopdsDesktop.onUpdateStatus((state) => renderUpdateState(state));
+
+    checkBtn.addEventListener('click', () => {
+      window.kopdsDesktop.checkForUpdates();
+    });
+
+    downloadBtn.addEventListener('click', () => {
+      window.kopdsDesktop.downloadUpdate();
+    });
+
+    installBtn.addEventListener('click', () => {
+      window.kopdsDesktop.installUpdate();
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      if (!latestAboutInfo) return;
+      const lines = [
+        `Koperasi Dana Hidup Sejahtera (DHS)`,
+        `Versi Aplikasi   : ${latestAboutInfo.appVersion}`,
+        `Versi Backend    : ${latestAboutInfo.backendVersion || '-'}`,
+        `Runtime          : Electron ${latestAboutInfo.electronVersion} / Chromium ${latestAboutInfo.chromeVersion} / Node ${latestAboutInfo.nodeVersion}`,
+        `Sistem           : ${latestAboutInfo.platform} (${latestAboutInfo.arch})`,
+        `Database (Masked): ${latestAboutInfo.maskedDbUrl || '-'}`,
+        `Server Update    : ${latestAboutInfo.updateUrl || '-'}`,
+      ].join('\n');
+      await window.kopdsDesktop.copyText(lines);
+      const orig = copyBtn.textContent;
+      copyBtn.textContent = 'Tersalin!';
+      setTimeout(() => { copyBtn.textContent = orig; }, 1800);
+    });
+
+    closeBtn.addEventListener('click', () => {
+      window.kopdsDesktop.closeAbout();
+    });
+  </script>
+</body>
+</html>

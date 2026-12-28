@@ -1,10 +1,13 @@
 server:
   address: 127.0.0.1
   port: 18080
+  shutdown: graceful
 
 spring:
   application:
     name: kopkokobow
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
   flyway:
     enabled: false # Executed explicitly in DatabaseConfig
   servlet:
@@ -40,6 +43,9 @@ management:
     web:
       exposure:
         include: health,info
+  endpoint:
+    health:
+      show-details: never
 
 jdbc:
   resultset-operations:

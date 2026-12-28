@@ -1,0 +1,25 @@
+{
+  "git": {
+    "commitMessage": "chore(release): v${version}",
+    "tagName": "v${version}",
+    "requireCleanWorkingDir": true,
+    "requireUpstream": false,
+    "push": false,
+    "requireBranch": false
+  },
+  "npm": {
+    "publish": false
+  },
+  "github": {
+    "release": false
+  },
+  "plugins": {
+    "@release-it/conventional-changelog": {
+      "preset": {
+        "name": "conventionalcommits"
+      },
+      "infile": "../CHANGELOG.md",
+      "header": "# Changelog\n\nAll notable changes to Koperasi DHS will be documented in this file.\n"
+    }
+  }
+}

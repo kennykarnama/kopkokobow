@@ -17,12 +17,17 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.event.EventListener;
 
+import java.io.IOException;
+import java.util.concurrent.atomic.AtomicBoolean;
+
 @SpringBootApplication
 @StyleSheet(Aura.STYLESHEET)
 @StyleSheet("styles.css")
 public class KopkokobowApplication implements AppShellConfigurator {
 
     private static final Logger log = LoggerFactory.getLogger(KopkokobowApplication.class);
+    private static final AtomicBoolean PARENT_WATCHDOG_STARTED = new AtomicBoolean(false);
+    private static volatile boolean parentWatchdogRequested = false;
 
     private final ConfigurableApplicationContext applicationContext;
     private final ObjectProvider<TelemetryBundleService> telemetryBundleServiceProvider;
@@ -51,6 +56,7 @@ public class KopkokobowApplication implements AppShellConfigurator {
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) ->
                 log.error("Kesalahan JVM tidak tertangani pada thread '{}': {}", thread.getName(), throwable.getMessage(), throwable)
         );
+        parentWatchdogRequested = isParentWatchdogEnabled(args);
         boolean desktopMode = DesktopShellSupport.isDesktopModeEnabled(args);
         int port = DesktopShellSupport.resolveServerPort(args);
         if (desktopMode) {
@@ -73,10 +79,53 @@ public class KopkokobowApplication implements AppShellConfigurator {
         }
     }
 
+    public static boolean isParentWatchdogEnabled(String[] args) {
+        if (Boolean.parseBoolean(System.getProperty("kopkokobow.desktop.parent-watchdog"))) {
+            return true;
+        }
+        if ("true".equalsIgnoreCase(System.getenv("KOPKOKOBOW_PARENT_WATCHDOG"))) {
+            return true;
+        }
+        if (args != null) {
+            for (String arg : args) {
+                if ("--kopkokobow.desktop.parent-watchdog=true".equalsIgnoreCase(arg)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void startParentWatchdogIfEnabled() {
+        boolean envEnabled = parentWatchdogRequested
+                || Boolean.parseBoolean(applicationContext.getEnvironment().getProperty("kopkokobow.desktop.parent-watchdog", "false"))
+                || "true".equalsIgnoreCase(System.getenv("KOPKOKOBOW_PARENT_WATCHDOG"));
+        if (!envEnabled || !PARENT_WATCHDOG_STARTED.compareAndSet(false, true)) {
+            return;
+        }
+        Thread watchdog = new Thread(() -> {
+            try {
+                byte[] buf = new byte[64];
+                while (System.in.read(buf) != -1) {
+                    // Drain any keep-alive bytes until parent closes stdin
+                }
+                log.info("Host desktop menutup stdin (EOF). Menghentikan Koperasi DHS dengan aman...");
+            } catch (IOException ex) {
+                log.info("Koneksi stdin host desktop terputus ({}). Menghentikan Koperasi DHS dengan aman...", ex.getMessage());
+            }
+            int exitCode = SpringApplication.exit(applicationContext, () -> 0);
+            System.exit(exitCode);
+        }, "electron-parent-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+        log.info("Parent process watchdog aktif (menunggu EOF pada stdin).");
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     public void launchDesktopWindow() {
         String url = "http://127.0.0.1:" + serverPort;
         log.info("Koperasi Dana Hidup Sejahtera (DHS) siap digunakan di {}", url);
+        startParentWatchdogIfEnabled();
         if (!autoOpenDesktop) {
             return;
         }
