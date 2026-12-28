@@ -226,7 +226,10 @@
         updateStatusEl.textContent = state.message || 'Memeriksa pembaruan...';
       } else if (state.status === 'available') {
         updateStatusEl.classList.add('avail');
-        updateStatusEl.textContent = state.message || `Pembaruan tersedia: v${state.latestVersion}`;
+        const datePart = state.releaseDate
+          ? ` • Rilis: ${String(state.releaseDate).slice(0, 10)}`
+          : '';
+        updateStatusEl.textContent = (state.message || `Pembaruan tersedia: v${state.latestVersion}`) + datePart;
         downloadBtn.classList.remove('hidden');
         downloadBtn.textContent = state.mode === 'electron-updater'
           ? 'Unduh & Pasang'

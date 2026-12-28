@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 DIST_DIR="${DIST_DIR:-desktop/dist}"
+APP_VERSION="${APP_VERSION:-$(node -p "require('./desktop/package.json').version")}"
 GCS_BUCKET_PREFIX="${GCS_BUCKET_PREFIX:-gs://kennyf/koperasi-dhs/releases}"
 GCS_BUCKET_PREFIX="${GCS_BUCKET_PREFIX%/}"
 DRY_RUN="${DRY_RUN:-false}"
@@ -29,19 +30,20 @@ fi
 BINARY_FILES=()
 shopt -s nullglob
 BINARY_FILES+=(
-  "${DIST_DIR}/Koperasi DHS Setup "*.exe
-  "${DIST_DIR}/Koperasi DHS Setup "*.exe.blockmap
-  "${DIST_DIR}/Koperasi DHS "*.exe
-  "${DIST_DIR}/Koperasi DHS-"*.dmg
-  "${DIST_DIR}/Koperasi DHS-"*.dmg.blockmap
-  "${DIST_DIR}/Koperasi DHS-"*-mac.zip
-  "${DIST_DIR}/Koperasi DHS-"*-mac.zip.blockmap
+  "${DIST_DIR}/Koperasi DHS Setup ${APP_VERSION}.exe"
+  "${DIST_DIR}/Koperasi DHS Setup ${APP_VERSION}.exe.blockmap"
+  "${DIST_DIR}/Koperasi DHS ${APP_VERSION}.exe"
+  "${DIST_DIR}/Koperasi DHS-${APP_VERSION}-"*.dmg
+  "${DIST_DIR}/Koperasi DHS-${APP_VERSION}-"*.dmg.blockmap
+  "${DIST_DIR}/Koperasi DHS-${APP_VERSION}-"*-mac.zip
+  "${DIST_DIR}/Koperasi DHS-${APP_VERSION}-"*-mac.zip.blockmap
 )
 shopt -u nullglob
 
-# Deduplicate binary list while preserving order (macOS bash 3.2 compatible)
+# Filter to existing regular files and deduplicate while preserving order (macOS bash 3.2 compatible)
 UNIQUE_BINARIES=()
 for f in "${BINARY_FILES[@]}"; do
+  [ -f "$f" ] || continue
   SKIP=false
   for existing in "${UNIQUE_BINARIES[@]:-}"; do
     if [ "$existing" = "$f" ]; then
@@ -53,6 +55,12 @@ for f in "${BINARY_FILES[@]}"; do
     UNIQUE_BINARIES+=("$f")
   fi
 done
+
+if [ "${#UNIQUE_BINARIES[@]}" -eq 0 ]; then
+  echo "ERROR: No binary artifacts found for version ${APP_VERSION} in ${DIST_DIR}."
+  echo "Build them first or override APP_VERSION explicitly."
+  exit 1
+fi
 
 GCLOUD_COMMON=(storage cp --quiet)
 if [ -n "$GCP_PROJECT" ]; then
@@ -81,6 +89,7 @@ upload_file() {
 }
 
 echo "=== Koperasi DHS — Publish Electron Release to GCS ==="
+echo "Version     : ${APP_VERSION}"
 echo "Source      : ${DIST_DIR}"
 echo "Destination : ${GCS_BUCKET_PREFIX}/"
 echo "Dry Run     : ${DRY_RUN}"
