@@ -32,16 +32,25 @@ import id.kopds.kopkokobow.settings.domain.UserRole;
 import id.kopds.kopkokobow.settings.infrastructure.DatabaseHealthService;
 import id.kopds.kopkokobow.settings.infrastructure.DatabaseHealthService.ConnectionState;
 import id.kopds.kopkokobow.settings.infrastructure.DatabaseHealthService.HealthStatus;
+import id.kopds.kopkokobow.telemetry.infrastructure.OpenTelemetryConfig.OtelDomainMeters;
+import id.kopds.kopkokobow.telemetry.infrastructure.TelemetrySanitizer;
 import id.kopds.kopkokobow.ui.audit.AuditTrailView;
 import id.kopds.kopkokobow.ui.laporan.PembukuanLaporanView;
-import id.kopds.kopkokobow.ui.layout.MainLayout;
 import id.kopds.kopkokobow.ui.pengaturan.PengaturanImportView;
 import id.kopds.kopkokobow.ui.workspace.MejaKerjaView;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Scope;
 import jakarta.annotation.security.PermitAll;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.core.userdetails.UserDetails;
 
 @PermitAll
 public class MainLayout extends AppLayout implements AfterNavigationObserver {
+
+    private static final Logger log = LoggerFactory.getLogger(MainLayout.class);
 
     private final H1 pageTitle = new H1("Beranda");
     private final Div healthBadge = new Div();
@@ -51,6 +60,8 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
     private final transient AuthenticationContext authContext;
     private final transient UserRepository userRepository;
     private final transient DatabaseHealthService databaseHealthService;
+    private final transient ObjectProvider<Tracer> tracerProvider;
+    private final transient ObjectProvider<OtelDomainMeters> metersProvider;
 
     private ConnectionState lastKnownState;
     private boolean slowBannerDismissed = false;
@@ -59,11 +70,15 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
     public MainLayout(
             AuthenticationContext authContext,
             UserRepository userRepository,
-            DatabaseHealthService databaseHealthService
+            DatabaseHealthService databaseHealthService,
+            ObjectProvider<Tracer> tracerProvider,
+            ObjectProvider<OtelDomainMeters> metersProvider
     ) {
         this.authContext = authContext;
         this.userRepository = userRepository;
         this.databaseHealthService = databaseHealthService;
+        this.tracerProvider = tracerProvider;
+        this.metersProvider = metersProvider;
 
         setPrimarySection(Section.DRAWER);
         createHeader();
@@ -250,6 +265,71 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
                         + "}"
                         + "if (!navigator.onLine && $0.$server) {"
                         + "  $0.$server.onBrowserNetworkChange(false);"
+                        + "}"
+                        + "if (!window.__kopdsOtelHooked) {"
+                        + "  window.__kopdsOtelHooked = true;"
+                        + "  window.__kopdsLastUiAction = null;"
+                        + "  window.__kopdsJsErrCount = 0;"
+                        + "  window.__kopdsJsErrWindowStart = Date.now();"
+                        + "  const __cleanLbl = (el) => {"
+                        + "    if (!el) return '';"
+                        + "    const raw = (el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) || el.innerText || el.textContent || '';"
+                        + "    return raw.replace(/\\s+/g, ' ').trim().slice(0, 64);"
+                        + "  };"
+                        + "  document.addEventListener('click', (ev) => {"
+                        + "    const target = ev.target && ev.target.closest ? ev.target.closest('button, vaadin-button, vaadin-tab, vaadin-side-nav-item, a') : null;"
+                        + "    if (!target) return;"
+                        + "    const lbl = __cleanLbl(target);"
+                        + "    if (lbl) window.__kopdsLastUiAction = { event: 'click', label: lbl, ts: Date.now() };"
+                        + "  }, true);"
+                        + "  const __origFetch = window.fetch;"
+                        + "  if (__origFetch) {"
+                        + "    window.fetch = function(input, init) {"
+                        + "      try {"
+                        + "        const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');"
+                        + "        if (url.indexOf('v-r=uidl') >= 0) {"
+                        + "          init = init ? Object.assign({}, init) : {};"
+                        + "          const h = new Headers(init.headers || {});"
+                        + "          h.set('X-Kopds-Ui-Route', encodeURIComponent(window.location.pathname || '/'));"
+                        + "          const act = window.__kopdsLastUiAction;"
+                        + "          if (act && (Date.now() - act.ts) < 2500) {"
+                        + "            h.set('X-Kopds-Ui-Action', encodeURIComponent(act.event + '|' + act.label));"
+                        + "            window.__kopdsLastUiAction = null;"
+                        + "          }"
+                        + "          init.headers = h;"
+                        + "        }"
+                        + "      } catch (e) {}"
+                        + "      return __origFetch.call(this, input, init);"
+                        + "    };"
+                        + "  }"
+                        + "  const __origOpen = XMLHttpRequest.prototype.open;"
+                        + "  const __origSend = XMLHttpRequest.prototype.send;"
+                        + "  XMLHttpRequest.prototype.open = function(method, url) {"
+                        + "    this.__kopdsIsUidl = (typeof url === 'string' && url.indexOf('v-r=uidl') >= 0);"
+                        + "    return __origOpen.apply(this, arguments);"
+                        + "  };"
+                        + "  XMLHttpRequest.prototype.send = function() {"
+                        + "    try {"
+                        + "      if (this.__kopdsIsUidl) {"
+                        + "        this.setRequestHeader('X-Kopds-Ui-Route', encodeURIComponent(window.location.pathname || '/'));"
+                        + "        const act = window.__kopdsLastUiAction;"
+                        + "        if (act && (Date.now() - act.ts) < 2500) {"
+                        + "          this.setRequestHeader('X-Kopds-Ui-Action', encodeURIComponent(act.event + '|' + act.label));"
+                        + "          window.__kopdsLastUiAction = null;"
+                        + "        }"
+                        + "      }"
+                        + "    } catch (e) {}"
+                        + "    return __origSend.apply(this, arguments);"
+                        + "  };"
+                        + "  const __sendJsErr = (msg, src, line) => {"
+                        + "    const now = Date.now();"
+                        + "    if (now - window.__kopdsJsErrWindowStart > 60000) { window.__kopdsJsErrWindowStart = now; window.__kopdsJsErrCount = 0; }"
+                        + "    if (window.__kopdsJsErrCount >= 10) return;"
+                        + "    window.__kopdsJsErrCount++;"
+                        + "    if ($0.$server) $0.$server.reportClientJsError(String(msg || ''), String(src || ''), Number(line || 0), String(window.location.pathname || '/'));"
+                        + "  };"
+                        + "  window.addEventListener('error', (ev) => __sendJsErr(ev.message, ev.filename, ev.lineno));"
+                        + "  window.addEventListener('unhandledrejection', (ev) => __sendJsErr(ev.reason && ev.reason.message ? ev.reason.message : ev.reason, 'promise', 0));"
                         + "}",
                 getElement()
         );
@@ -270,6 +350,29 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
                         + "window.__kopNetListenersAttached = false;"
         );
         super.onDetach(detachEvent);
+    }
+
+    @ClientCallable
+    public void reportClientJsError(String message, String source, int line, String route) {
+        String safeMsg = TelemetrySanitizer.sanitize(message, 500);
+        String safeSrc = TelemetrySanitizer.sanitize(source, 200);
+        String safeRoute = (route == null || route.isBlank()) ? "/" : TelemetrySanitizer.sanitize(route, 100);
+        log.error("Kesalahan JavaScript di browser (route={}, {}:{}): {}", safeRoute, safeSrc, line, safeMsg);
+        OtelDomainMeters meters = metersProvider.getIfAvailable();
+        if (meters != null) meters.recordUiError("js_error", safeRoute);
+        Tracer tracer = tracerProvider.getIfAvailable();
+        if (tracer != null) {
+            io.opentelemetry.api.trace.Span span = tracer.spanBuilder("ui.js_error [" + safeRoute + "]").startSpan();
+            try (Scope ignored = span.makeCurrent()) {
+                span.setAttribute("ui.event", "js_error");
+                span.setAttribute("ui.route", safeRoute);
+                span.setAttribute("kopds.js.source", safeSrc);
+                span.setAttribute("kopds.js.line", line);
+                span.setStatus(StatusCode.ERROR, safeMsg);
+            } finally {
+                span.end();
+            }
+        }
     }
 
     @ClientCallable

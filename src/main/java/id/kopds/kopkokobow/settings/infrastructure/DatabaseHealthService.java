@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BiConsumer;
 
 /**
  * 3-state database connectivity & latency probe (CONNECTED / SLOW / DISCONNECTED)
@@ -54,6 +55,7 @@ public class DatabaseHealthService {
     });
     private volatile HealthStatus cachedStatus;
     private volatile long cachedAtMs;
+    private volatile BiConsumer<ConnectionState, ConnectionState> transitionListener;
 
     @Autowired
     public DatabaseHealthService(DataSource dataSource) {
@@ -74,7 +76,22 @@ public class DatabaseHealthService {
         return checkHealth(false);
     }
 
+    public void setTransitionListener(BiConsumer<ConnectionState, ConnectionState> listener) {
+        this.transitionListener = listener;
+    }
+
+    public ConnectionState lastKnownState() {
+        HealthStatus st = this.cachedStatus;
+        return st == null ? ConnectionState.CONNECTED : st.state();
+    }
+
+    public long lastLatencyMs() {
+        HealthStatus st = this.cachedStatus;
+        return st == null ? 0L : st.latencyMs();
+    }
+
     public HealthStatus markDisconnected(String userMessage, String technicalDetail) {
+        HealthStatus prev = this.cachedStatus;
         HealthStatus offline = new HealthStatus(
                 ConnectionState.DISCONNECTED,
                 0L,
@@ -86,6 +103,7 @@ public class DatabaseHealthService {
         );
         this.cachedStatus = offline;
         this.cachedAtMs = System.currentTimeMillis();
+        notifyTransition(prev == null ? null : prev.state(), offline.state(), offline);
         return offline;
     }
 
@@ -169,9 +187,32 @@ public class DatabaseHealthService {
             );
         }
 
+        ConnectionState prevState = cached == null ? null : cached.state();
         this.cachedStatus = result;
         this.cachedAtMs = System.currentTimeMillis();
+        notifyTransition(prevState, result.state(), result);
         return result;
+    }
+
+    private void notifyTransition(ConnectionState prev, ConnectionState next, HealthStatus st) {
+        if (prev == next) return;
+        if (prev != null) {
+            if (next == ConnectionState.DISCONNECTED) {
+                log.warn("Transisi koneksi database: {} -> {} ({} ms) | {}", prev, next, st.latencyMs(), st.technicalDetail());
+            } else if (next == ConnectionState.SLOW) {
+                log.warn("Transisi koneksi database: {} -> {} ({} ms)", prev, next, st.latencyMs());
+            } else {
+                log.info("Transisi koneksi database: {} -> {} ({} ms)", prev, next, st.latencyMs());
+            }
+        }
+        BiConsumer<ConnectionState, ConnectionState> l = this.transitionListener;
+        if (l != null) {
+            try {
+                l.accept(prev, next);
+            } catch (Exception ignored) {
+                // never break health probe on listener error
+            }
+        }
     }
 
     public static String formatLatency(long latencyMs) {

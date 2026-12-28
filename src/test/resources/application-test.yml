@@ -3,3 +3,8 @@ kopkokobow:
   default-excel-dir: /Users/kennykarnama/Documents/koperasi DS dev
   desktop:
     auto-open: false
+  telemetry:
+    dir: target/test-telemetry
+  log:
+    dir: target/test-logs
+  device-config-file: target/test-telemetry/device.properties

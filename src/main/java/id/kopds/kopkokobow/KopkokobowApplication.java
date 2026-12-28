@@ -5,8 +5,10 @@ import com.vaadin.flow.component.page.AppShellConfigurator;
 import com.vaadin.flow.server.AppShellSettings;
 import com.vaadin.flow.theme.aura.Aura;
 import id.kopds.kopkokobow.desktop.DesktopShellSupport;
+import id.kopds.kopkokobow.telemetry.application.TelemetryBundleService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -23,6 +25,7 @@ public class KopkokobowApplication implements AppShellConfigurator {
     private static final Logger log = LoggerFactory.getLogger(KopkokobowApplication.class);
 
     private final ConfigurableApplicationContext applicationContext;
+    private final ObjectProvider<TelemetryBundleService> telemetryBundleServiceProvider;
 
     @Value("${server.port:18080}")
     private int serverPort;
@@ -30,8 +33,12 @@ public class KopkokobowApplication implements AppShellConfigurator {
     @Value("${kopkokobow.desktop.auto-open:true}")
     private boolean autoOpenDesktop;
 
-    public KopkokobowApplication(ConfigurableApplicationContext applicationContext) {
+    public KopkokobowApplication(
+            ConfigurableApplicationContext applicationContext,
+            ObjectProvider<TelemetryBundleService> telemetryBundleServiceProvider
+    ) {
         this.applicationContext = applicationContext;
+        this.telemetryBundleServiceProvider = telemetryBundleServiceProvider;
     }
 
     @Override
@@ -41,6 +48,9 @@ public class KopkokobowApplication implements AppShellConfigurator {
     }
 
     public static void main(String[] args) {
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) ->
+                log.error("Kesalahan JVM tidak tertangani pada thread '{}': {}", thread.getName(), throwable.getMessage(), throwable)
+        );
         boolean desktopMode = DesktopShellSupport.isDesktopModeEnabled(args);
         int port = DesktopShellSupport.resolveServerPort(args);
         if (desktopMode) {
@@ -70,10 +80,30 @@ public class KopkokobowApplication implements AppShellConfigurator {
         if (!autoOpenDesktop) {
             return;
         }
-        DesktopShellSupport.installSystemTray(url, () -> {
-            int exitCode = SpringApplication.exit(applicationContext, () -> 0);
-            System.exit(exitCode);
-        });
+        DesktopShellSupport.installSystemTray(
+                url,
+                () -> {
+                    try {
+                        TelemetryBundleService svc = telemetryBundleServiceProvider.getIfAvailable();
+                        if (svc != null) {
+                            var saved = svc.saveDiagnosticBundleToDesktop("system-tray");
+                            DesktopShellSupport.openFolder(saved.getParent());
+                        }
+                    } catch (Exception ex) {
+                        log.warn("Gagal menyimpan paket telemetri dari system tray: {}", ex.getMessage());
+                    }
+                },
+                () -> {
+                    TelemetryBundleService svc = telemetryBundleServiceProvider.getIfAvailable();
+                    if (svc != null) {
+                        DesktopShellSupport.openFolder(svc.logDir());
+                    }
+                },
+                () -> {
+                    int exitCode = SpringApplication.exit(applicationContext, () -> 0);
+                    System.exit(exitCode);
+                }
+        );
         DesktopShellSupport.openAppWindow(url);
     }
 }

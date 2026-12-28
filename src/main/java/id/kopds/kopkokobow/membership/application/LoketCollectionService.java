@@ -14,6 +14,7 @@ import id.kopds.kopkokobow.settings.application.PolicySettingsService;
 import id.kopds.kopkokobow.settings.domain.KoperasiPolicy;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
+import id.kopds.kopkokobow.telemetry.application.TelemetryContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,6 +48,8 @@ public class LoketCollectionService {
     public LoketMemberContext loadMemberContext(Long memberId, int fiscalYear) {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new DomainException("Anggota tidak ditemukan."));
+        TelemetryContext.tagMember(member.noAnggota() != null ? member.noAnggota().value() : null, member.nama());
+        TelemetryContext.tag("kopds.fiscal_year", fiscalYear);
         KoperasiPolicy policy = policyService.loadPolicy();
         List<DuesMonthStatus> matrix = loketRepository.findDuesMatrix(memberId, fiscalYear);
         List<ActiveLoanItem> activeLoans = loketRepository.findActiveLoans(memberId);
@@ -61,6 +64,9 @@ public class LoketCollectionService {
         }
         Member member = memberRepository.findById(cmd.memberId())
                 .orElseThrow(() -> new DomainException("Anggota tidak ditemukan."));
+        TelemetryContext.tagMember(member.noAnggota() != null ? member.noAnggota().value() : null, member.nama());
+        TelemetryContext.tag("kopds.fiscal_year", cmd.fiscalYear());
+        TelemetryContext.tag("kopds.tx.date", cmd.payDate().toString());
         member.requireActive();
 
         KoperasiPolicy policy = policyService.loadPolicy();

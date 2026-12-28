@@ -11,8 +11,12 @@ import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig.ConnectionMode;
 import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
+import id.kopds.kopkokobow.telemetry.application.TelemetryContext;
+import id.kopds.kopkokobow.telemetry.infrastructure.OpenTelemetryConfig.OtelDomainMeters;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import javax.print.Doc;
@@ -39,9 +43,19 @@ public class ThermalPrinterService {
 
     private static final Logger log = LoggerFactory.getLogger(ThermalPrinterService.class);
     private final EscPosReceiptFormatter formatter;
+    private final ObjectProvider<OtelDomainMeters> metersProvider;
 
     public ThermalPrinterService(EscPosReceiptFormatter formatter) {
+        this(formatter, null);
+    }
+
+    @Autowired
+    public ThermalPrinterService(
+            EscPosReceiptFormatter formatter,
+            ObjectProvider<OtelDomainMeters> metersProvider
+    ) {
         this.formatter = formatter;
+        this.metersProvider = metersProvider;
     }
 
     public static Path defaultConfigFile() {
@@ -160,39 +174,53 @@ public class ThermalPrinterService {
     }
 
     private void sendRawBytes(ThermalPrinterConfig cfg, byte[] bytes) {
-        switch (cfg.mode()) {
-            case PDF_ONLY -> throw new DomainException(
-                    "Mode printer saat ini diatur ke 'PDF 80mm Saja'. Gunakan tombol Download PDF 80mm atau ubah mode ke USB/LAN di Pengaturan."
-            );
-            case LAN_TCP -> {
-                try (Socket socket = new Socket()) {
-                    socket.connect(new InetSocketAddress(cfg.lanHost(), cfg.lanPort()), 3000);
-                    OutputStream os = socket.getOutputStream();
-                    os.write(bytes);
-                    os.flush();
-                } catch (IOException ex) {
-                    throw new DomainException(
-                            "Gagal terhubung ke printer LAN " + cfg.lanHost() + ":" + cfg.lanPort()
-                                    + ". Pastikan Iware XH-80UL menyala dan satu jaringan. (" + ex.getMessage() + ")"
-                    );
+        String targetLabel = cfg.mode() == ConnectionMode.LAN_TCP
+                ? cfg.lanHost() + ":" + cfg.lanPort()
+                : (cfg.mode() == ConnectionMode.USB_OS ? cfg.usbPrinterName() : "PDF_ONLY");
+        TelemetryContext.tagPrinter(cfg.mode().name(), targetLabel);
+        OtelDomainMeters meters = metersProvider == null ? null : metersProvider.getIfAvailable();
+
+        try {
+            switch (cfg.mode()) {
+                case PDF_ONLY -> throw new DomainException(
+                        "Mode printer saat ini diatur ke 'PDF 80mm Saja'. Gunakan tombol Download PDF 80mm atau ubah mode ke USB/LAN di Pengaturan."
+                );
+                case LAN_TCP -> {
+                    try (Socket socket = new Socket()) {
+                        socket.connect(new InetSocketAddress(cfg.lanHost(), cfg.lanPort()), 3000);
+                        OutputStream os = socket.getOutputStream();
+                        os.write(bytes);
+                        os.flush();
+                    } catch (IOException ex) {
+                        throw new DomainException(
+                                "Gagal terhubung ke printer LAN " + cfg.lanHost() + ":" + cfg.lanPort()
+                                        + ". Pastikan Iware XH-80UL menyala dan satu jaringan. (" + ex.getMessage() + ")"
+                        );
+                    }
+                }
+                case USB_OS -> {
+                    PrintService target = findPrintService(cfg.usbPrinterName());
+                    if (target == null) {
+                        throw new DomainException(
+                                "Printer thermal '" + (cfg.usbPrinterName().isBlank() ? "(default)" : cfg.usbPrinterName())
+                                        + "' tidak ditemukan. Sambungkan Iware XH-80UL atau gunakan tombol Download PDF 80mm."
+                        );
+                    }
+                    try {
+                        DocPrintJob job = target.createPrintJob();
+                        Doc doc = new SimpleDoc(bytes, DocFlavor.BYTE_ARRAY.AUTOSENSE, null);
+                        job.print(doc, null);
+                    } catch (Exception ex) {
+                        throw new DomainException("Gagal mencetak ke printer '" + target.getName() + "': " + ex.getMessage());
+                    }
                 }
             }
-            case USB_OS -> {
-                PrintService target = findPrintService(cfg.usbPrinterName());
-                if (target == null) {
-                    throw new DomainException(
-                            "Printer thermal '" + (cfg.usbPrinterName().isBlank() ? "(default)" : cfg.usbPrinterName())
-                                    + "' tidak ditemukan. Sambungkan Iware XH-80UL atau gunakan tombol Download PDF 80mm."
-                    );
-                }
-                try {
-                    DocPrintJob job = target.createPrintJob();
-                    Doc doc = new SimpleDoc(bytes, DocFlavor.BYTE_ARRAY.AUTOSENSE, null);
-                    job.print(doc, null);
-                } catch (Exception ex) {
-                    throw new DomainException("Gagal mencetak ke printer '" + target.getName() + "': " + ex.getMessage());
-                }
-            }
+            if (meters != null) meters.recordPrinterJob(cfg.mode().name(), true);
+        } catch (RuntimeException ex) {
+            if (meters != null) meters.recordPrinterJob(cfg.mode().name(), false);
+            TelemetryContext.recordError(ex, "printer_error");
+            log.warn("Kesalahan printer thermal ({} -> {}): {}", cfg.mode(), targetLabel, ex.getMessage());
+            throw ex;
         }
     }
 

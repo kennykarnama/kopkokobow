@@ -17,6 +17,7 @@ import id.kopds.kopkokobow.settings.domain.KoperasiPolicy;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.shared.domain.PageResult;
+import id.kopds.kopkokobow.telemetry.application.TelemetryContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -66,6 +67,8 @@ public class LendingService {
         }
         Member member = memberRepository.findById(cmd.memberId())
                 .orElseThrow(() -> new DomainException("Anggota tidak ditemukan."));
+        TelemetryContext.tagMember(member.noAnggota() != null ? member.noAnggota().value() : null, member.nama());
+        TelemetryContext.tag("kopds.tx.date", cmd.tglPengajuan().toString());
         member.requireActive();
 
         if (cmd.pokokAwal() == null || !cmd.pokokAwal().isPositive()) {
