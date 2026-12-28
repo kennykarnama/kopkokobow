@@ -1,5 +1,6 @@
 package id.kopds.kopkokobow;
 
+import com.lowagie.text.pdf.PdfReader;
 import id.kopds.kopkokobow.accounting.application.AccountingService;
 import id.kopds.kopkokobow.accounting.domain.AccountCode;
 import id.kopds.kopkokobow.funding.application.KomparadorService;
@@ -12,7 +13,11 @@ import id.kopds.kopkokobow.funding.application.KomparadorService.UpdateTrancheCm
 import id.kopds.kopkokobow.funding.domain.KomparadorRepository;
 import id.kopds.kopkokobow.funding.domain.KomparadorTranche;
 import id.kopds.kopkokobow.funding.domain.LenderType;
+import id.kopds.kopkokobow.funding.domain.TrancheScheduleRow;
 import id.kopds.kopkokobow.funding.domain.TrancheStatus;
+import id.kopds.kopkokobow.reporting.domain.KomparadorAgreementData;
+import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
+import id.kopds.kopkokobow.shared.domain.IndonesianTerbilang;
 import id.kopds.kopkokobow.shared.domain.Money;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +42,9 @@ class KomparadorFlowTest {
 
     @Autowired
     private AccountingService accountingService;
+
+    @Autowired
+    private PdfReportWriter pdfWriter;
 
     @Test
     void multiTrancheReceiptChecklistPaymentHistoricalAndVoidFlow() {
@@ -150,5 +158,78 @@ class KomparadorFlowTest {
         assertEquals(Money.of(450_000), edited.bungaBulanan());
         assertEquals(8, edited.tenorBulan());
         assertEquals(7, edited.remainingInstallments());
+    }
+
+    @Test
+    void komparadorAgreementPdfGenerationAndTerbilang() throws Exception {
+        assertEquals("Lima Puluh", IndonesianTerbilang.toWords(50));
+        assertEquals("satu persen", IndonesianTerbilang.toPercentWords(1.0));
+        assertEquals("satu koma lima persen", IndonesianTerbilang.toPercentWords(1.5));
+
+        Money pokok = Money.of(200_000_000);
+        Money cicilan = Money.of(4_000_000);
+        Money bunga = Money.of(2_000_000);
+        int tenor = 50;
+        LocalDate tglPerjanjian = LocalDate.of(2026, 10, 7);
+        LocalDate tglMulaiBayar = LocalDate.of(2026, 11, 7);
+        LocalDate tglSelesaiBayar = LocalDate.of(2030, 12, 7);
+
+        List<TrancheScheduleRow> schedule = KomparadorAgreementData.buildFullAgreementSchedule(
+                pokok, cicilan, bunga, tenor, tglMulaiBayar
+        );
+        assertEquals(50, schedule.size());
+        assertEquals(Money.ZERO, schedule.getLast().proyeksiSisaPokok());
+
+        KomparadorAgreementData withoutAttachment = new KomparadorAgreementData(
+                "20/X/KSP.DHS/Bend/2026",
+                KomparadorAgreementData.DEFAULT_KETUA,
+                KomparadorAgreementData.DEFAULT_BENDAHARA,
+                "Putu Maria Sumbawati",
+                "Kelurahan Uma Sima",
+                pokok,
+                KomparadorAgreementData.computeDefaultBungaPersen(pokok, bunga),
+                tenor,
+                cicilan,
+                bunga,
+                tglMulaiBayar,
+                tglSelesaiBayar,
+                KomparadorAgreementData.DEFAULT_KOTA,
+                tglPerjanjian,
+                false,
+                schedule
+        );
+
+        byte[] pdfSingle = pdfWriter.exportKomparadorAgreement(withoutAttachment);
+        assertTrue(pdfSingle.length > 500);
+        assertEquals("%PDF-", new String(pdfSingle, 0, 5));
+        try (PdfReader reader = new PdfReader(pdfSingle)) {
+            assertEquals(1, reader.getNumberOfPages(), "Agreement without attachment must fit on 1 A4 page");
+        }
+
+        KomparadorAgreementData withAttachment = new KomparadorAgreementData(
+                withoutAttachment.noSurat(),
+                withoutAttachment.namaKetua(),
+                withoutAttachment.namaBendahara(),
+                withoutAttachment.namaPemodal(),
+                withoutAttachment.alamatPemodal(),
+                withoutAttachment.pokokPinjaman(),
+                withoutAttachment.bungaPersen(),
+                withoutAttachment.tenorBulan(),
+                withoutAttachment.cicilanPokokBulanan(),
+                withoutAttachment.bungaBulanan(),
+                withoutAttachment.tglMulaiBayar(),
+                withoutAttachment.tglSelesaiBayar(),
+                withoutAttachment.kotaTtd(),
+                withoutAttachment.tglPerjanjian(),
+                true,
+                schedule
+        );
+
+        byte[] pdfWithAtt = pdfWriter.exportKomparadorAgreement(withAttachment);
+        assertTrue(pdfWithAtt.length > pdfSingle.length);
+        assertEquals("%PDF-", new String(pdfWithAtt, 0, 5));
+        try (PdfReader reader = new PdfReader(pdfWithAtt)) {
+            assertTrue(reader.getNumberOfPages() >= 2, "Agreement with 50-row schedule attachment must have >= 2 pages");
+        }
     }
 }

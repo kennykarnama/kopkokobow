@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to Koperasi DHS will be documented in this file.
+
+
+## 1.1.0 (2026-12-28)
+
+### Features
+
+* align reports, add handover bundle, period locks/snapshots, audit log & Loket UX polish ([f6ad8a4](https://github.com/kennykarnama/kopkokobow/commit/f6ad8a4c5b8b25aa9bb8fb65d26643344ae9a34f))
+* **electron:** add Electron desktop shell, GCS auto-updates, DevTools lockdown & About window ([e10f325](https://github.com/kennykarnama/kopkokobow/commit/e10f32594298756cef00d4cd5dff6318bf679015))
+* Koperasi DHS rebrand, reports, thermal receipts, Komparador agreement, unified Meja Kerja & kontrol panels ([609bf58](https://github.com/kennykarnama/kopkokobow/commit/609bf589e9045358e52fc57b6ea142c6a7453c52))
+* member exit 2-journal settlement & invoices, dedicated Audit Trail page, and Phase 1 offline UX ([42e25fa](https://github.com/kennykarnama/kopkokobow/commit/42e25fa9ddc091ed7c4c607f8227f53e4044194d))
+* **migration:** add multi-workbook Excel cutover pipeline, verifier & Pengaturan UI ([639d24d](https://github.com/kennykarnama/kopkokobow/commit/639d24d4ff249ab4755defb625de58400ed38750))
+* **profile:** add profile photos with colored initials fallback for Anggota & Users ([5c24ff7](https://github.com/kennykarnama/kopkokobow/commit/5c24ff75226f4edcced8b05ff41b7e1a7ea10930))
+* **telemetry:** add local OpenTelemetry OTLP/JSONL observability & diagnostic bundle ([1b631fe](https://github.com/kennykarnama/kopkokobow/commit/1b631feaba5d832e678ca5ad7f4d1d4d5afda675))

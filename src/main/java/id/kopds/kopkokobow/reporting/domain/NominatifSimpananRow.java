@@ -7,10 +7,14 @@ public record NominatifSimpananRow(
         int noAnggota,
         String nama,
         String status,
+        Money crpjak,
         Money pokok,
         Money wajib,
+        Money swkPrev,
+        Money swkFy,
         Money swk,
+        Money sukarelaPrev,
+        Money sukarelaFy,
         Money sukarela,
-        Money crpjak,
         Money total
 ) {}

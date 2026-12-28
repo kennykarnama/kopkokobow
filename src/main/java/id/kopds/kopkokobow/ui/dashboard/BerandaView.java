@@ -30,8 +30,8 @@ import id.kopds.kopkokobow.ui.layout.MainLayout;
 import id.kopds.kopkokobow.ui.pengaturan.PengaturanImportView;
 import jakarta.annotation.security.PermitAll;
 
-@Route(value = "", layout = MainLayout.class)
-@PageTitle("Beranda | Koperasi DS")
+@Route(value = "ringkasan", layout = MainLayout.class)
+@PageTitle("Ringkasan | Koperasi DHS")
 @PermitAll
 public class BerandaView extends VerticalLayout {
 

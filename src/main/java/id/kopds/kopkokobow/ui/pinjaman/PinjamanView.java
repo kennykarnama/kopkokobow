@@ -52,9 +52,12 @@ import id.kopds.kopkokobow.settings.domain.KoperasiPolicy;
 import id.kopds.kopkokobow.settings.domain.UserRepository;
 import id.kopds.kopkokobow.settings.domain.UserRole;
 import id.kopds.kopkokobow.shared.domain.DomainException;
+import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
+import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.shared.domain.PageResult;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
+import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import id.kopds.kopkokobow.ui.loket.LoketAnggotaView;
 import jakarta.annotation.security.PermitAll;
@@ -62,15 +65,18 @@ import org.springframework.security.core.userdetails.UserDetails;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.function.IntConsumer;
 
 @Route(value = "pinjaman", layout = MainLayout.class)
-@PageTitle("Pinjaman Anggota | Koperasi DS")
+@PageTitle("Pinjaman Anggota | Koperasi DHS")
 @PermitAll
 public class PinjamanView extends VerticalLayout implements BeforeEnterObserver {
 
     private final transient LendingService lendingService;
     private final transient MembershipService membershipService;
     private final transient PolicySettingsService policyService;
+    private final transient ThermalPrinterService thermalPrinterService;
+    private final transient PdfReportWriter pdfWriter;
     private final transient UserRepository userRepository;
     private final transient AuthenticationContext authContext;
 
@@ -87,6 +93,8 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
     private final Div formWorkspace = new Div();
     private Member selectedMember;
     private List<LoanApplication> memberActiveLoans = List.of();
+    private IntConsumer onOpenLoket;
+    private Runnable onDataChanged;
 
     private ComboBox<LoanType> loanTypeCombo;
     private NumberField pokokField;
@@ -125,12 +133,16 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
             LendingService lendingService,
             MembershipService membershipService,
             PolicySettingsService policyService,
+            ThermalPrinterService thermalPrinterService,
+            PdfReportWriter pdfWriter,
             UserRepository userRepository,
             AuthenticationContext authContext
     ) {
         this.lendingService = lendingService;
         this.membershipService = membershipService;
         this.policyService = policyService;
+        this.thermalPrinterService = thermalPrinterService;
+        this.pdfWriter = pdfWriter;
         this.userRepository = userRepository;
         this.authContext = authContext;
 
@@ -163,6 +175,23 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
 
         refreshPendingBadge();
         renderEmptyFormState();
+    }
+
+    public void enableEmbeddedMode(IntConsumer onOpenLoket, Runnable onDataChanged) {
+        this.onOpenLoket = onOpenLoket;
+        this.onDataChanged = onDataChanged;
+        removeClassName("kop-page");
+    }
+
+    public void selectMemberByNo(int noAnggota) {
+        tabs.setSelectedTab(tabPengajuan);
+        membershipService.findByNoAnggota(noAnggota).ifPresent(m -> {
+            formSearchBy.setValue(MemberSearchBy.NO_ANGGOTA);
+            formSearchField.setValue(String.valueOf(noAnggota));
+            formQuickSelect.setItems(List.of(m));
+            formQuickSelect.setValue(m);
+            selectMemberForLoan(m);
+        });
     }
 
     @Override
@@ -374,7 +403,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         tenorPresets.setWidthFull();
         tenorPresets.setSpacing(false);
         tenorPresets.getStyle().set("flex-wrap", "wrap").set("gap", "0.35rem").set("margin", "0.15rem 0 0.5rem 0");
-        for (int t : new int[]{6, 10, 15, 20, 30, 40}) {
+        for (int t : new int[]{1, 3, 6, 10, 15, 20, 30, 40}) {
             Button chip = new Button(t + "X", e -> {
                 tenorField.setValue(t);
                 if (t <= 6) {
@@ -382,7 +411,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
                 } else {
                     loanTypeCombo.setValue(LoanType.REGULER);
                 }
-                applyAutoAdmOnly();
+                applyAutoDeductions();
             });
             chip.addThemeVariants(ButtonVariant.LUMO_SMALL);
             chip.getStyle().set("margin", "0");
@@ -428,32 +457,36 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         insHdr.add(insTitle, insActions);
         insHdr.expand(insTitle);
 
-        Paragraph insNote = new Paragraph("Rasio Administrasi Pinjaman otomatis = Tenor ÷ 10 bulan (10X → 1%, 20X → 2%, 30X → 3%, maks 4%). Semua persentase dapat disesuaikan Bendahara.");
+        Paragraph insNote = new Paragraph("Pinjaman Reguler otomatis: ADM Pinj 1%, SWK 1%, Asuransi Perlind P.U.K = Tenor ÷ 10 (1%–6%). Pinjaman Jangka Pendek (Sementara) otomatis 0%. Semua persentase tetap dapat disesuaikan Bendahara.");
         insNote.getStyle().set("font-size", "0.78rem").set("color", "var(--kop-muted)").set("margin", "0.35rem 0 0.65rem 0");
 
-        swkPctField = pctField("Simpanan Wajib Khusus / SWK (%)", policy.swkPinjamanPersen());
-        asuransiPctField = pctField("Asuransi Perlindungan Pinj. Uang (%)", policy.asuransiPinjamanPersen());
-        admPctField = pctField("Administrasi Pinjaman (%)", policy.calculateAdmPinjamanPercent(20));
+        admPctField = pctField("ADM Pinjaman (%)", policy.admPinjamanPersen());
+        swkPctField = pctField("SWK (%)", policy.swkPinjamanPersen());
+        asuransiPctField = pctField("Asuransi Perlind P.U.K (%)", policy.calculateCrppuPercent(20));
 
+        admAmountHint = amountHint();
         swkAmountHint = amountHint();
         asuransiAmountHint = amountHint();
-        admAmountHint = amountHint();
 
-        Div admHelper = new Div("Otomatis: Tenor ÷ 10 bulan (10X → 1%, 20X → 2%, 30X → 3%, maks 4%)");
+        Div admHelper = new Div("Default Reguler: 1% (0% untuk Jangka Pendek)");
         admHelper.getStyle().set("font-size", "0.72rem").set("color", "var(--kop-muted)").set("margin-top", "0.15rem");
-
         Div admWrap = wrapFieldWithHint(admPctField, admAmountHint);
         admWrap.add(admHelper);
 
-        Div asuransiHelper = new Div("Diisi bebas oleh Bendahara (mis. 1, 1.5, 2, 3, 4%)");
+        Div swkHelper = new Div("Default Reguler: 1% (0% untuk Jangka Pendek)");
+        swkHelper.getStyle().set("font-size", "0.72rem").set("color", "var(--kop-muted)").set("margin-top", "0.15rem");
+        Div swkWrap = wrapFieldWithHint(swkPctField, swkAmountHint);
+        swkWrap.add(swkHelper);
+
+        Div asuransiHelper = new Div("Otomatis Reguler: Tenor ÷ 10 (10X→1%, 20X→2%, 40X→4%, maks 6%), bebas diubah");
         asuransiHelper.getStyle().set("font-size", "0.72rem").set("color", "var(--kop-muted)").set("margin-top", "0.15rem");
 
         HorizontalLayout asuransiChips = new HorizontalLayout();
         asuransiChips.setWidthFull();
         asuransiChips.setSpacing(false);
         asuransiChips.getStyle().set("flex-wrap", "wrap").set("gap", "0.28rem").set("margin-top", "0.3rem");
-        for (double pct : new double[]{1.0, 1.5, 2.0, 3.0, 4.0}) {
-            String lbl = (pct == Math.rint(pct) ? String.valueOf((int) pct) : String.valueOf(pct)) + "%";
+        for (double pct : new double[]{0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0}) {
+            String lbl = (int) pct + "%";
             Button chip = new Button(lbl, e -> {
                 asuransiPctField.setValue(pct);
                 refreshSummary();
@@ -466,11 +499,8 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         Div asuransiWrap = wrapFieldWithHint(asuransiPctField, asuransiAmountHint);
         asuransiWrap.add(asuransiHelper, asuransiChips);
 
-        HorizontalLayout insRow1 = equalRow(
-                wrapFieldWithHint(swkPctField, swkAmountHint),
-                asuransiWrap
-        );
-        HorizontalLayout insRow2 = new HorizontalLayout(admWrap);
+        HorizontalLayout insRow1 = equalRow(admWrap, swkWrap);
+        HorizontalLayout insRow2 = new HorizontalLayout(asuransiWrap);
         insRow2.setWidthFull();
         insRow2.getStyle().set("max-width", "calc(50% - 0.5rem)");
 
@@ -576,13 +606,13 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
                 KoperasiPolicy pol = policyService.loadPolicy();
                 bungaField.setValue(e.getValue() == LoanType.JANGKA_PENDEK
                         ? pol.bungaJangkaPendekPersen() : pol.bungaRegulerPersen());
-                refreshSummary();
+                applyAutoDeductions();
             }
         });
         pokokField.addValueChangeListener(e -> refreshSummary());
         tenorField.addValueChangeListener(e -> {
             if (!updatingAutoFields) {
-                applyAutoAdmOnly();
+                applyAutoAsuransiOnly();
             }
         });
         bungaField.addValueChangeListener(e -> refreshSummary());
@@ -611,12 +641,13 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         refreshSummary();
     }
 
-    private void applyAutoAdmOnly() {
-        if (tenorField == null || admPctField == null) return;
+    private void applyAutoAsuransiOnly() {
+        if (tenorField == null || asuransiPctField == null) return;
+        LoanType type = loanTypeCombo.getValue() == null ? LoanType.REGULER : loanTypeCombo.getValue();
         int tenor = tenorField.getValue() == null ? 1 : Math.max(1, tenorField.getValue());
-        double admPct = policyService.loadPolicy().calculateAdmPinjamanPercent(tenor);
+        double pct = type == LoanType.JANGKA_PENDEK ? 0.0 : policyService.loadPolicy().calculateCrppuPercent(tenor);
         updatingAutoFields = true;
-        admPctField.setValue(admPct);
+        asuransiPctField.setValue(pct);
         updatingAutoFields = false;
         refreshSummary();
     }
@@ -718,8 +749,12 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
                     .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
 
             refreshPendingBadge();
+            if (onDataChanged != null) onDataChanged.run();
             // Refresh member snapshot & active loans
             selectMemberForLoan(membershipService.getMemberDetail(selectedMember.id()));
+            if (realizeNow) {
+                new ThermalReceiptDialog(thermalPrinterService.fromLoanDisbursement(result), thermalPrinterService, pdfWriter).open();
+            }
         } catch (DomainException ex) {
             Notification.show(ex.getMessage(), 6000, Notification.Position.TOP_CENTER)
                     .addThemeVariants(NotificationVariant.LUMO_ERROR);
@@ -916,6 +951,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
                         .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
                 loadPending(1, pendingPager.getPageSize());
                 refreshPendingBadge();
+                new ThermalReceiptDialog(thermalPrinterService.fromLoanDisbursement(realized), thermalPrinterService, pdfWriter).open();
             } catch (DomainException ex) {
                 Notification.show(ex.getMessage(), 5000, Notification.Position.TOP_CENTER)
                         .addThemeVariants(NotificationVariant.LUMO_ERROR);
@@ -1018,8 +1054,17 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         listGrid.addComponentColumn(l -> {
             Button detailBtn = new Button("Detail", e -> openDetailDialog(l));
             detailBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
-            return detailBtn;
-        }).setHeader("Aksi").setWidth("80px").setFlexGrow(0);
+
+            Button strukBtn = new Button("Struk", VaadinIcon.PRINT.create(), e ->
+                    new ThermalReceiptDialog(thermalPrinterService.fromLoanDisbursement(l), thermalPrinterService, pdfWriter).open());
+            strukBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
+            strukBtn.setEnabled(l.status() == LoanStatus.BERJALAN || l.status() == LoanStatus.LUNAS);
+
+            HorizontalLayout acts = new HorizontalLayout(detailBtn, strukBtn);
+            acts.setSpacing(false);
+            acts.getStyle().set("gap", "0.2rem");
+            return acts;
+        }).setHeader("Aksi").setWidth("155px").setFlexGrow(0);
 
         card.add(bar, listGrid, listPager);
         return card;
@@ -1060,13 +1105,21 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         );
         d.add(box);
 
+        Button strukBtn = new Button("Cetak Struk 80mm", VaadinIcon.PRINT.create(), e ->
+                new ThermalReceiptDialog(thermalPrinterService.fromLoanDisbursement(l), thermalPrinterService, pdfWriter).open());
+        strukBtn.setEnabled(l.status() == LoanStatus.BERJALAN || l.status() == LoanStatus.LUNAS);
+
         Button loketBtn = new Button("Buka di Loket Harian", VaadinIcon.MONEY_DEPOSIT.create(), e -> {
             d.close();
-            UI.getCurrent().navigate(LoketAnggotaView.class, QueryParameters.of("no", String.valueOf(l.noAnggota())));
+            if (onOpenLoket != null) {
+                onOpenLoket.accept(l.noAnggota());
+            } else {
+                UI.getCurrent().navigate(LoketAnggotaView.class, QueryParameters.of("no", String.valueOf(l.noAnggota())));
+            }
         });
         loketBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
         Button close = new Button("Tutup", e -> d.close());
-        d.getFooter().add(loketBtn, close);
+        d.getFooter().add(strukBtn, loketBtn, close);
         d.open();
     }
 
@@ -1075,6 +1128,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
     private void refreshPendingBadge() {
         long count = lendingService.countPendingApproval();
         pendingTabLabel.setText("Antrean Persetujuan (" + count + ")");
+        if (onDataChanged != null) onDataChanged.run();
     }
 
     private boolean canApprove() {

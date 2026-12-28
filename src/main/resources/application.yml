@@ -1,10 +1,13 @@
 server:
   address: 127.0.0.1
   port: 18080
+  shutdown: graceful
 
 spring:
   application:
     name: kopkokobow
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
   flyway:
     enabled: false # Executed explicitly in DatabaseConfig
   servlet:
@@ -22,6 +25,34 @@ kopkokobow:
   desktop:
     auto-open: true
   fiscal-year-default: 2026
+  log:
+    dir: ${user.home}/.kopkokobow/logs
+  telemetry:
+    dir: ${user.home}/.kopkokobow/telemetry
+    metrics-interval-seconds: 60
+
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+jdbc:
+  resultset-operations:
+    enabled: false
+  opentelemetry:
+    metrics:
+      include-query-text: false
 
 logging:
   level:

@@ -4,7 +4,9 @@ import id.kopds.kopkokobow.accounting.application.AccountingService;
 import id.kopds.kopkokobow.accounting.domain.AccountCode;
 import id.kopds.kopkokobow.accounting.domain.JournalEntry;
 import id.kopds.kopkokobow.accounting.domain.JournalLine;
+import id.kopds.kopkokobow.membership.domain.ActiveLoanItem;
 import id.kopds.kopkokobow.membership.domain.Member;
+import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData;
 import id.kopds.kopkokobow.membership.domain.MemberJournalItem;
 import id.kopds.kopkokobow.membership.domain.MemberRepository;
 import id.kopds.kopkokobow.membership.domain.MemberStatus;
@@ -70,6 +72,12 @@ public class MembershipService {
         if (cmd.nama() == null || cmd.nama().trim().length() < 2) {
             throw new DomainException("Nama anggota minimal 2 karakter.");
         }
+        if (cmd.noHp() == null || cmd.noHp().isBlank()) {
+            throw new DomainException("No. HP anggota wajib diisi.");
+        }
+        if (cmd.tempatTinggal() == null || cmd.tempatTinggal().isBlank()) {
+            throw new DomainException("Tempat tinggal anggota wajib diisi.");
+        }
         if (memberRepository.findByNoAnggota(cmd.noAnggota()).isPresent()) {
             throw new DomainException("Nomor anggota " + String.format("%03d", cmd.noAnggota()) + " sudah digunakan.");
         }
@@ -82,10 +90,12 @@ public class MembershipService {
         );
         LocalDate joinDate = cmd.tglGabung() == null ? LocalDate.now() : cmd.tglGabung();
         String upperName = cmd.nama().trim().toUpperCase(Locale.ROOT);
+        String cleanPhone = cmd.noHp().trim();
+        String cleanAddress = cmd.tempatTinggal().trim();
         int noUrut = cmd.noUrut() > 0 ? cmd.noUrut() : memberRepository.nextNoUrut();
 
         Long memberId = memberRepository.insertMemberWithSavings(
-                cmd.noAnggota(), noUrut, upperName, joinDate, cmd.catatan(), initial
+                cmd.noAnggota(), noUrut, upperName, cleanPhone, cleanAddress, joinDate, cmd.catatan(), initial
         );
 
         Money totalDeposit = initial.totalAll();
@@ -141,12 +151,14 @@ public class MembershipService {
     }
 
     @Transactional
-    public Member updateProfile(Long memberId, String nama, LocalDate tglGabung, String catatan) {
+    public Member updateProfile(Long memberId, String nama, String noHp, String tempatTinggal, LocalDate tglGabung, String catatan) {
         getMemberDetail(memberId);
         if (nama == null || nama.trim().length() < 2) {
             throw new DomainException("Nama anggota minimal 2 karakter.");
         }
-        memberRepository.updateProfile(memberId, nama.trim().toUpperCase(Locale.ROOT), tglGabung, catatan);
+        String cleanPhone = (noHp == null || noHp.isBlank()) ? null : noHp.trim();
+        String cleanAddress = (tempatTinggal == null || tempatTinggal.isBlank()) ? null : tempatTinggal.trim();
+        memberRepository.updateProfile(memberId, nama.trim().toUpperCase(Locale.ROOT), cleanPhone, cleanAddress, tglGabung, catatan);
         return getMemberDetail(memberId);
     }
 
@@ -204,20 +216,24 @@ public class MembershipService {
     @Transactional
     public MemberActionResult processResignation(ResignMemberCmd cmd, String actor) {
         Member member = getMemberDetail(cmd.memberId());
-        member.validateCanResign(cmd.offsetLoanFromSavings(), cmd.includeCrpjak());
+        Money bungaPelunasan = cmd.bungaPelunasan() == null ? Money.ZERO : cmd.bungaPelunasan();
+        Money topUpCash = cmd.topUpCash() == null ? Money.ZERO : cmd.topUpCash();
+        member.validateCanResign(cmd.offsetLoanFromSavings(), cmd.includeCrpjak(), bungaPelunasan, topUpCash);
 
         SavingsSnapshot s = member.savings();
         Money totalRefundable = s.totalRefundable(cmd.includeCrpjak());
-        Money loanOffset = cmd.offsetLoanFromSavings() ? member.activeLoanPrincipal() : Money.ZERO;
-        Money netCashRefund = totalRefundable.minus(loanOffset);
+        Money loanPrincipal = cmd.offsetLoanFromSavings() ? member.activeLoanPrincipal() : Money.ZERO;
+        Money totalLoanDue = loanPrincipal.plus(bungaPelunasan);
+        long netDiff = totalRefundable.rupiah() - totalLoanDue.rupiah();
         LocalDate exitDate = cmd.tglKeluar() == null ? LocalDate.now() : cmd.tglKeluar();
+        String cashAccount = resolveCashAccount(cmd.cashAccountCode());
 
-        String voucherNo = null;
-        Long journalId = null;
+        String bkkVoucherNo = null;
+        String bkmVoucherNo = null;
 
+        // Journal 1 (Gross): Pengembalian Simpanan -> Tabelaris Kas Keluar
         if (totalRefundable.isPositive()) {
-            String cashAccount = resolveCashAccount(cmd.cashAccountCode());
-            voucherNo = uniqueVoucher("BKK-KLR", member.noAnggota().value());
+            bkkVoucherNo = uniqueVoucher("BKK-KLR", member.noAnggota().value());
             List<JournalLine> lines = new ArrayList<>();
             if (s.simpananPokok().isPositive()) {
                 lines.add(JournalLine.debit(AccountCode.SIMPANAN_POKOK.code(), s.simpananPokok(), member.id(), "Pengembalian Simpanan Pokok"));
@@ -234,24 +250,32 @@ public class MembershipService {
             if (cmd.includeCrpjak() && s.crpjakDauk().isPositive()) {
                 lines.add(JournalLine.debit(AccountCode.CADANGAN_CRPJAK_DAUK.code(), s.crpjakDauk(), member.id(), "Pengembalian CRPJAK / DAUK"));
             }
-            if (loanOffset.isPositive()) {
-                lines.add(JournalLine.credit(AccountCode.PIUTANG_SP.code(), loanOffset, member.id(), "Potong pelunasan sisa pinjaman"));
-            }
-            if (netCashRefund.isPositive()) {
-                lines.add(JournalLine.credit(cashAccount, netCashRefund, member.id(), "Pengembalian bersih ke anggota keluar"));
-            }
+            lines.add(JournalLine.credit(cashAccount, totalRefundable, member.id(), "Pengembalian penuh simpanan anggota keluar"));
 
-            JournalEntry entry = JournalEntry.create(
-                    voucherNo, exitDate, exitDate.getYear(), "MEMBER_RESIGNATION",
+            JournalEntry bkkEntry = JournalEntry.create(
+                    bkkVoucherNo, exitDate, exitDate.getYear(), "MEMBER_RESIGNATION",
                     "Pengunduran diri anggota #" + member.noAnggota().formatted() + " — " + member.nama(),
                     "MEMBER", String.valueOf(member.id()), actor, lines
             );
-            JournalEntry posted = accountingService.postJournal(entry);
-            journalId = posted.id();
+            accountingService.postJournal(bkkEntry);
         }
 
-        if (loanOffset.isPositive()) {
-            memberRepository.settleAllActiveLoans(member.id(), journalId, exitDate);
+        // Journal 2 (Gross): Pelunasan Pinjaman Aktif -> Tabelaris Kas Masuk & Bukti Penerimaan Kas
+        if (loanPrincipal.isPositive()) {
+            bkmVoucherNo = uniqueVoucher("BKM-PLK", member.noAnggota().value());
+            List<JournalLine> payLines = new ArrayList<>();
+            payLines.add(JournalLine.debit(cashAccount, totalLoanDue, member.id(), "Pelunasan pinjaman anggota keluar"));
+            payLines.add(JournalLine.credit(AccountCode.PIUTANG_SP.code(), loanPrincipal, member.id(), "Pelunasan sisa pokok pinjaman anggota keluar"));
+            if (bungaPelunasan.isPositive()) {
+                payLines.add(JournalLine.credit(AccountCode.PENDAPATAN_BUNGA_SP.code(), bungaPelunasan, member.id(), "Bunga pelunasan anggota keluar"));
+            }
+            JournalEntry bkmEntry = JournalEntry.create(
+                    bkmVoucherNo, exitDate, exitDate.getYear(), "MEMBER_RESIGNATION_SETTLEMENT",
+                    "Pelunasan pinjaman keluar anggota #" + member.noAnggota().formatted() + " — " + member.nama(),
+                    "MEMBER", String.valueOf(member.id()), actor, payLines
+            );
+            JournalEntry postedBkm = accountingService.postJournal(bkmEntry);
+            memberRepository.settleAllActiveLoans(member.id(), postedBkm.id(), exitDate, bungaPelunasan);
         }
 
         SavingsSnapshot afterSavings = new SavingsSnapshot(
@@ -263,12 +287,37 @@ public class MembershipService {
         String note = appendNote(member.catatan(), "Keluar tgl " + exitDate + (cmd.alasan() != null && !cmd.alasan().isBlank() ? ": " + cmd.alasan() : ""));
         memberRepository.updateStatusAndExitDate(member.id(), MemberStatus.KELUAR, exitDate, note);
 
-        return new MemberActionResult(
-                getMemberDetail(member.id()),
-                voucherNo,
-                netCashRefund,
-                "Anggota berhasil diproses keluar. Dana bersih dibayarkan: " + netCashRefund.formatRupiah()
-        );
+        Money resultAmount;
+        String msg;
+        if (netDiff > 0) {
+            resultAmount = Money.of(netDiff);
+            msg = "Anggota berhasil diproses keluar. Dana bersih dibayarkan: " + resultAmount.formatRupiah();
+        } else if (netDiff < 0) {
+            resultAmount = Money.of(-netDiff);
+            msg = "Anggota berhasil diproses keluar. Tambahan (top-up) diterima dari anggota: " + resultAmount.formatRupiah();
+        } else {
+            resultAmount = Money.ZERO;
+            msg = "Anggota berhasil diproses keluar (impas: Rp 0).";
+        }
+        String primaryVoucher = bkkVoucherNo != null ? bkkVoucherNo : bkmVoucherNo;
+        return new MemberActionResult(getMemberDetail(member.id()), primaryVoucher, resultAmount, msg);
+    }
+
+    public List<ActiveLoanItem> listActiveLoans(Long memberId) {
+        return memberRepository.findActiveLoans(memberId);
+    }
+
+    public Money estimateOneMonthLoanInterest(Long memberId) {
+        String metode = policySettingsService.loadPolicy().metodeBunga();
+        long sum = 0L;
+        for (ActiveLoanItem loan : memberRepository.findActiveLoans(memberId)) {
+            sum += loan.monthlyInterest(metode).rupiah();
+        }
+        return Money.of(sum);
+    }
+
+    public Optional<MemberExitInvoiceData> getExitInvoiceData(Long memberId, String namaBendahara) {
+        return memberRepository.findExitInvoiceData(memberId, "I Gede Suweca", namaBendahara);
     }
 
     @Transactional
@@ -371,6 +420,8 @@ public class MembershipService {
             int noAnggota,
             int noUrut,
             String nama,
+            String noHp,
+            String tempatTinggal,
             LocalDate tglGabung,
             Money simpananPokok,
             Money simpananWajib,
@@ -394,8 +445,21 @@ public class MembershipService {
             boolean offsetLoanFromSavings,
             boolean includeCrpjak,
             String cashAccountCode,
-            String alasan
-    ) {}
+            String alasan,
+            Money bungaPelunasan,
+            Money topUpCash
+    ) {
+        public ResignMemberCmd(
+                Long memberId,
+                LocalDate tglKeluar,
+                boolean offsetLoanFromSavings,
+                boolean includeCrpjak,
+                String cashAccountCode,
+                String alasan
+        ) {
+            this(memberId, tglKeluar, offsetLoanFromSavings, includeCrpjak, cashAccountCode, alasan, Money.ZERO, Money.ZERO);
+        }
+    }
 
     public record DeathClaimCmd(
             Long memberId,

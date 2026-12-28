@@ -14,7 +14,7 @@ import com.vaadin.flow.router.Route;
 import com.vaadin.flow.server.auth.AnonymousAllowed;
 
 @Route("login")
-@PageTitle("Masuk | Koperasi DS (kopkokobow)")
+@PageTitle("Masuk | Koperasi Dana Hidup Sejahtera (DHS)")
 @AnonymousAllowed
 public class LoginView extends Div implements BeforeEnterObserver {
 
@@ -28,14 +28,14 @@ public class LoginView extends Div implements BeforeEnterObserver {
 
         Div brand = new Div();
         brand.getStyle().set("display", "flex").set("align-items", "center").set("gap", "0.85rem").set("margin-bottom", "0.75rem");
-        Image logo = new Image("images/cute-dog.svg", "Logo Koperasi DS");
-        logo.setWidth("54px");
-        logo.setHeight("54px");
-        logo.getStyle().set("border-radius", "14px").set("flex-shrink", "0").set("box-shadow", "0 4px 12px rgba(30,58,138,0.2)");
+        Image logo = new Image("images/koperasi-dhs-logo.png", "Logo Koperasi Dana Hidup Sejahtera (DHS)");
+        logo.setWidth("56px");
+        logo.setHeight("56px");
+        logo.getStyle().set("object-fit", "contain").set("flex-shrink", "0");
         Div titleWrap = new Div();
-        H2 title = new H2("Koperasi DS");
+        H2 title = new H2("Koperasi DHS");
         title.getStyle().set("margin", "0").set("font-size", "1.35rem");
-        Paragraph sub = new Paragraph("Dana Hidup Sejahtera • CockroachDB");
+        Paragraph sub = new Paragraph("Koperasi Dana Hidup Sejahtera (DHS)");
         sub.getStyle().set("margin", "0").set("font-size", "0.82rem").set("color", "var(--kop-muted)");
         titleWrap.add(title, sub);
         brand.add(logo, titleWrap);

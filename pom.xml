@@ -23,6 +23,8 @@
         <postgresql.version>42.7.15</postgresql.version>
         <flyway.version>12.11.0</flyway.version>
         <poi.version>5.5.1</poi.version>
+        <openpdf.version>2.0.3</openpdf.version>
+        <datasource-micrometer.version>2.3.1</datasource-micrometer.version>
     </properties>
 
     <dependencyManagement>
@@ -62,6 +64,32 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
+        </dependency>
+
+        <!-- OpenTelemetry OTLP/JSON File Logging Exporters -->
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-exporter-logging-otlp</artifactId>
+        </dependency>
+
+        <!-- Datasource Micrometer + OTel JDBC Span Instrumentation -->
+        <dependency>
+            <groupId>net.ttddyy.observation</groupId>
+            <artifactId>datasource-micrometer-spring-boot</artifactId>
+            <version>${datasource-micrometer.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>net.ttddyy.observation</groupId>
+            <artifactId>datasource-micrometer-opentelemetry</artifactId>
+            <version>${datasource-micrometer.version}</version>
+        </dependency>
 
         <!-- CockroachDB / PostgreSQL + Flyway -->
         <dependency>
@@ -87,6 +115,13 @@
             <version>${poi.version}</version>
         </dependency>
 
+        <!-- OpenPDF for Server-Side PDF Report Exports -->
+        <dependency>
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+            <version>${openpdf.version}</version>
+        </dependency>
+
         <!-- Testing (isolated H2 in PostgreSQL compatibility mode) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -105,6 +140,13 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>build-info</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>com.vaadin</groupId>

@@ -37,11 +37,16 @@ import id.kopds.kopkokobow.membership.domain.LoketReceiptSummary;
 import id.kopds.kopkokobow.membership.domain.Member;
 import id.kopds.kopkokobow.membership.domain.MemberStatus;
 import id.kopds.kopkokobow.reporting.application.DashboardSummaryQueryService.MemberSearchBy;
+import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
+import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
+import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.ui.components.LiveReceiptCard;
 import id.kopds.kopkokobow.ui.components.LiveReceiptCard.ReceiptLoanLine;
+import id.kopds.kopkokobow.ui.components.ProfileAvatar;
 import id.kopds.kopkokobow.ui.components.RapelMonthStrip;
+import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -53,7 +58,7 @@ import java.util.List;
 import java.util.Map;
 
 @Route(value = "loket", layout = MainLayout.class)
-@PageTitle("Loket Harian | Koperasi DS")
+@PageTitle("Loket Harian | Koperasi DHS")
 @PermitAll
 public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObserver {
 
@@ -61,6 +66,8 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
 
     private final transient MembershipService membershipService;
     private final transient LoketCollectionService loketService;
+    private final transient ThermalPrinterService thermalPrinterService;
+    private final transient PdfReportWriter pdfWriter;
     private final transient AuthenticationContext authContext;
 
     private final ComboBox<MemberSearchBy> searchBy = new ComboBox<>();
@@ -71,6 +78,7 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
     private final Div historyArea = new Div();
 
     private LoketMemberContext currentCtx;
+    private Runnable onDataChanged;
     private RapelMonthStrip rapelStrip;
     private LiveReceiptCard receiptCard;
     private DatePicker payDatePicker;
@@ -78,15 +86,23 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
     private NumberField wajibRateField;
     private NumberField daukRateField;
     private Span duesSummarySpan;
+    private Span loanSummarySpan;
+    private Button savePrintBtn;
+    private Button saveBtn;
+    private Span saveHintSpan;
     private final Map<Long, LoanInputRow> loanInputs = new LinkedHashMap<>();
 
     public LoketAnggotaView(
             MembershipService membershipService,
             LoketCollectionService loketService,
+            ThermalPrinterService thermalPrinterService,
+            PdfReportWriter pdfWriter,
             AuthenticationContext authContext
     ) {
         this.membershipService = membershipService;
         this.loketService = loketService;
+        this.thermalPrinterService = thermalPrinterService;
+        this.pdfWriter = pdfWriter;
         this.authContext = authContext;
 
         addClassName("kop-page");
@@ -100,19 +116,28 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         renderEmptyState();
     }
 
+    public void enableEmbeddedMode(Runnable onDataChanged) {
+        this.onDataChanged = onDataChanged;
+        removeClassName("kop-page");
+    }
+
+    public void selectMemberByNo(int noAnggota) {
+        membershipService.findByNoAnggota(noAnggota).ifPresent(m -> {
+            searchBy.setValue(MemberSearchBy.NO_ANGGOTA);
+            searchField.setValue(String.valueOf(noAnggota));
+            quickSelect.setItems(List.of(m));
+            quickSelect.setValue(m);
+            loadMember(m.id());
+        });
+    }
+
     @Override
     public void beforeEnter(BeforeEnterEvent event) {
         List<String> noParams = event.getLocation().getQueryParameters().getParameters().get("no");
         if (noParams != null && !noParams.isEmpty()) {
             String raw = noParams.getFirst().trim();
             if (raw.matches("\\d+")) {
-                membershipService.findByNoAnggota(Integer.parseInt(raw)).ifPresent(m -> {
-                    searchBy.setValue(MemberSearchBy.NO_ANGGOTA);
-                    searchField.setValue(raw);
-                    quickSelect.setItems(List.of(m));
-                    quickSelect.setValue(m);
-                    loadMember(m.id());
-                });
+                selectMemberByNo(Integer.parseInt(raw));
             }
         }
     }
@@ -230,6 +255,8 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         HorizontalLayout mRow = new HorizontalLayout();
         mRow.setWidthFull();
         mRow.setAlignItems(Alignment.CENTER);
+        mRow.getStyle().set("gap", "0.85rem");
+        ProfileAvatar mAvatar = ProfileAvatar.forMember(m, 48);
         Div mInfo = new Div();
         Div mTag = new Div("#" + m.noAnggota().formatted() + (m.noUrut() != null ? " • No. Urut " + m.noUrut() : ""));
         mTag.getStyle().set("font-size", "0.78rem").set("font-weight", "600").set("color", "var(--kop-primary)");
@@ -244,7 +271,7 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
                 statLine("Sisa Pinjaman Aktif: ", m.activeLoanPrincipal().formatRupiah(),
                         m.activeLoanPrincipal().isPositive() ? "var(--kop-warning)" : "var(--kop-success)")
         );
-        mRow.add(mInfo, mStats);
+        mRow.add(mAvatar, mInfo, mStats);
         mRow.expand(mInfo);
         mCard.add(mRow);
         leftPane.add(mCard);
@@ -287,9 +314,22 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         Div loanCard = new Div();
         loanCard.addClassName("kop-card");
         loanCard.setWidthFull();
+        HorizontalLayout loanHdr = new HorizontalLayout();
+        loanHdr.setWidthFull();
+        loanHdr.setAlignItems(Alignment.CENTER);
+        loanHdr.getStyle().set("margin-bottom", "0.6rem");
         H3 loanTitle = new H3("2. Angsuran Pinjaman Aktif");
-        loanTitle.getStyle().set("margin", "0 0 0.6rem 0").set("font-size", "0.98rem");
-        loanCard.add(loanTitle);
+        loanTitle.getStyle().set("margin", "0").set("font-size", "0.98rem");
+        loanHdr.add(loanTitle);
+        loanHdr.expand(loanTitle);
+        if (!ctx.activeLoans().isEmpty()) {
+            loanSummarySpan = new Span("Belum ada angsuran");
+            loanSummarySpan.addClassName("kop-badge-muted");
+            loanHdr.add(loanSummarySpan);
+        } else {
+            loanSummarySpan = null;
+        }
+        loanCard.add(loanHdr);
 
         if (ctx.activeLoans().isEmpty()) {
             Paragraph none = new Paragraph("Anggota ini tidak memiliki pinjaman aktif.");
@@ -336,17 +376,22 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         receiptCard = new LiveReceiptCard();
         receiptCard.setWidthFull();
 
-        Button saveBtn = new Button("Simpan BKM", VaadinIcon.CHECK.create(), e -> submitPayment(false));
-        saveBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
-        saveBtn.setWidthFull();
-        saveBtn.getStyle().set("margin", "0");
-
-        Button savePrintBtn = new Button("Simpan & Cetak Struk", VaadinIcon.PRINT.create(), e -> submitPayment(true));
-        savePrintBtn.addThemeVariants(ButtonVariant.LUMO_SUCCESS, ButtonVariant.LUMO_PRIMARY);
+        savePrintBtn = new Button("Simpan & Cetak Struk", VaadinIcon.PRINT.create(), e -> submitPayment(true));
+        savePrintBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_SUCCESS);
         savePrintBtn.setWidthFull();
+        savePrintBtn.setEnabled(false);
         savePrintBtn.getStyle().set("margin", "0");
 
-        VerticalLayout actionBtns = new VerticalLayout(saveBtn, savePrintBtn);
+        saveBtn = new Button("Simpan Pembayaran (Tanpa Cetak)", VaadinIcon.CHECK.create(), e -> submitPayment(false));
+        saveBtn.setWidthFull();
+        saveBtn.setEnabled(false);
+        saveBtn.getStyle().set("margin", "0");
+
+        saveHintSpan = new Span("Pilih bulan iuran atau nominal angsuran di sebelah kiri untuk mengaktifkan simpan.");
+        saveHintSpan.setWidthFull();
+        saveHintSpan.getStyle().set("font-size", "0.76rem").set("color", "var(--kop-muted)").set("text-align", "center");
+
+        VerticalLayout actionBtns = new VerticalLayout(savePrintBtn, saveBtn, saveHintSpan);
         actionBtns.setPadding(false);
         actionBtns.setSpacing(true);
         actionBtns.setWidthFull();
@@ -365,64 +410,178 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         HorizontalLayout hdr = new HorizontalLayout();
         hdr.setWidthFull();
         hdr.setAlignItems(Alignment.CENTER);
+        hdr.getStyle().set("flex-wrap", "wrap").set("gap", "0.4rem");
         Span pk = new Span(loan.noPk() + " • " + loan.tenorBulan() + "X (" + loan.sukuBungaPersen() + "%/bln)");
         pk.getStyle().set("font-weight", "700").set("font-size", "0.86rem");
         Span sisa = new Span("Sisa Pokok: " + loan.sisaPokok().formatRupiah());
         sisa.addClassName("kop-badge-warn");
-        hdr.add(pk, sisa);
+        Span loanStatusBadge = new Span("Belum diisi");
+        loanStatusBadge.addClassName("kop-badge-muted");
+        hdr.add(pk, sisa, loanStatusBadge);
         hdr.expand(pk);
 
         NumberField pokokField = rupiahField("Bayar Pokok (Rp)", 0);
         NumberField bungaField = rupiahField("Bayar Bunga (Rp)", 0);
+        NumberField atbField = rupiahField("ATB (Rp)", 0);
+        atbField.setTooltipText("Angsuran Terbayar Bunga — terisi otomatis, bisa diubah Bendahara");
         pokokField.setWidthFull();
         bungaField.setWidthFull();
+        atbField.setWidthFull();
         pokokField.getStyle().set("min-width", "0");
         bungaField.getStyle().set("min-width", "0");
-        pokokField.addValueChangeListener(e -> refreshReceipt());
-        bungaField.addValueChangeListener(e -> refreshReceipt());
+        atbField.getStyle().set("min-width", "0");
 
         Money normalPokok = loan.scheduledPrincipal();
         Money normalBunga = loan.monthlyInterest(metodeBunga);
 
-        Button btnNormal = new Button("Normal (" + normalPokok.formatPlain() + " + " + normalBunga.formatPlain() + ")", e -> {
-            pokokField.setValue((double) normalPokok.rupiah());
-            bungaField.setValue((double) normalBunga.rupiah());
-        });
-        btnNormal.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_PRIMARY);
+        Button btnNormal = new Button("Normal (" + normalPokok.formatPlain() + " + " + normalBunga.formatPlain() + ")");
+        btnNormal.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        btnNormal.addClassName("kop-preset-btn");
         btnNormal.getStyle().set("margin", "0");
 
-        Button btnBunga = new Button("Bunga Saja", e -> {
-            pokokField.setValue(0.0);
-            bungaField.setValue((double) normalBunga.rupiah());
-        });
+        Button btnBunga = new Button("Bunga Saja");
         btnBunga.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        btnBunga.addClassName("kop-preset-btn");
         btnBunga.getStyle().set("margin", "0");
 
-        Button btnLunas = new Button("Pelunasan Penuh", e -> {
-            pokokField.setValue((double) loan.sisaPokok().rupiah());
-            bungaField.setValue((double) normalBunga.rupiah());
-        });
-        btnLunas.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_CONTRAST);
+        Button btnLunas = new Button("Pelunasan Penuh");
+        btnLunas.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        btnLunas.addClassName("kop-preset-btn");
         btnLunas.getStyle().set("margin", "0");
 
-        Button btnClear = new Button("Kosongkan", e -> {
-            pokokField.setValue(0.0);
-            bungaField.setValue(0.0);
-        });
+        Button btnClear = new Button("Kosongkan");
         btnClear.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
         btnClear.getStyle().set("margin", "0");
+
+        boolean[] manualAtb = {false};
+        boolean[] syncingAtb = {false};
+        Runnable syncSuggestedAtb = () -> {
+            if (manualAtb[0]) return;
+            Money p = Money.of(Math.round(nz(pokokField)));
+            Money b = Money.of(Math.round(nz(bungaField)));
+            syncingAtb[0] = true;
+            try {
+                atbField.setValue((double) loan.suggestedAtb(p, b, metodeBunga).rupiah());
+            } finally {
+                syncingAtb[0] = false;
+            }
+        };
+
+        Runnable syncPresetVisuals = () -> {
+            long pVal = Math.round(nz(pokokField));
+            long bVal = Math.round(nz(bungaField));
+            boolean hasAmount = pVal > 0 || bVal > 0;
+
+            boolean isNormal = pVal == normalPokok.rupiah() && bVal == normalBunga.rupiah() && hasAmount;
+            boolean isBunga = !isNormal && pVal == 0 && bVal == normalBunga.rupiah() && normalBunga.isPositive();
+            boolean isLunas = !isNormal && pVal == loan.sisaPokok().rupiah() && bVal == normalBunga.rupiah() && loan.sisaPokok().isPositive();
+
+            btnNormal.setClassName("selected", isNormal);
+            btnNormal.setIcon(isNormal ? VaadinIcon.CHECK.create() : null);
+
+            btnBunga.setClassName("selected", isBunga);
+            btnBunga.setIcon(isBunga ? VaadinIcon.CHECK.create() : null);
+
+            btnLunas.setClassName("selected", isLunas);
+            btnLunas.setIcon(isLunas ? VaadinIcon.CHECK.create() : null);
+
+            btnClear.setEnabled(hasAmount);
+            box.setClassName(hasAmount ? "kop-loan-pay-card selected" : "kop-loan-pay-card");
+
+            if (hasAmount) {
+                loanStatusBadge.setText("✓ Dibayar: " + Money.of(pVal + bVal).formatRupiah());
+                loanStatusBadge.setClassName("kop-badge-ok");
+            } else {
+                loanStatusBadge.setText("Belum diisi");
+                loanStatusBadge.setClassName("kop-badge-muted");
+            }
+        };
+
+        atbField.addValueChangeListener(e -> {
+            if (e.isFromClient() && !syncingAtb[0]) {
+                manualAtb[0] = true;
+            }
+        });
+        pokokField.addValueChangeListener(e -> {
+            syncSuggestedAtb.run();
+            syncPresetVisuals.run();
+            refreshReceipt();
+        });
+        bungaField.addValueChangeListener(e -> {
+            syncSuggestedAtb.run();
+            syncPresetVisuals.run();
+            refreshReceipt();
+        });
+
+        btnNormal.addClickListener(e -> {
+            manualAtb[0] = false;
+            long pVal = Math.round(nz(pokokField));
+            long bVal = Math.round(nz(bungaField));
+            boolean alreadyNormal = pVal == normalPokok.rupiah() && bVal == normalBunga.rupiah() && (pVal > 0 || bVal > 0);
+            if (alreadyNormal) {
+                pokokField.setValue(0.0);
+                bungaField.setValue(0.0);
+            } else {
+                pokokField.setValue((double) normalPokok.rupiah());
+                bungaField.setValue((double) normalBunga.rupiah());
+            }
+            syncSuggestedAtb.run();
+            syncPresetVisuals.run();
+        });
+
+        btnBunga.addClickListener(e -> {
+            manualAtb[0] = false;
+            long pVal = Math.round(nz(pokokField));
+            long bVal = Math.round(nz(bungaField));
+            boolean alreadyBunga = pVal == 0 && bVal == normalBunga.rupiah() && normalBunga.isPositive();
+            if (alreadyBunga) {
+                pokokField.setValue(0.0);
+                bungaField.setValue(0.0);
+            } else {
+                pokokField.setValue(0.0);
+                bungaField.setValue((double) normalBunga.rupiah());
+            }
+            syncSuggestedAtb.run();
+            syncPresetVisuals.run();
+        });
+
+        btnLunas.addClickListener(e -> {
+            manualAtb[0] = false;
+            long pVal = Math.round(nz(pokokField));
+            long bVal = Math.round(nz(bungaField));
+            boolean alreadyLunas = pVal == loan.sisaPokok().rupiah() && bVal == normalBunga.rupiah() && loan.sisaPokok().isPositive();
+            if (alreadyLunas) {
+                pokokField.setValue(0.0);
+                bungaField.setValue(0.0);
+            } else {
+                pokokField.setValue((double) loan.sisaPokok().rupiah());
+                bungaField.setValue((double) normalBunga.rupiah());
+            }
+            syncSuggestedAtb.run();
+            syncPresetVisuals.run();
+        });
+
+        btnClear.addClickListener(e -> {
+            manualAtb[0] = false;
+            pokokField.setValue(0.0);
+            bungaField.setValue(0.0);
+            syncSuggestedAtb.run();
+            syncPresetVisuals.run();
+        });
+
+        syncPresetVisuals.run();
 
         HorizontalLayout presets = new HorizontalLayout(btnNormal, btnBunga, btnLunas, btnClear);
         presets.setWidthFull();
         presets.getStyle().set("flex-wrap", "wrap").set("gap", "0.35rem").set("margin", "0.5rem 0 0.35rem 0");
         presets.setSpacing(false);
 
-        HorizontalLayout payRow = new HorizontalLayout(pokokField, bungaField);
+        HorizontalLayout payRow = new HorizontalLayout(pokokField, bungaField, atbField);
         payRow.setWidthFull();
         payRow.setSpacing(true);
-        payRow.setFlexGrow(1, pokokField, bungaField);
+        payRow.setFlexGrow(1, pokokField, bungaField, atbField);
 
-        loanInputs.put(loan.loanId(), new LoanInputRow(loan, pokokField, bungaField));
+        loanInputs.put(loan.loanId(), new LoanInputRow(loan, pokokField, bungaField, atbField));
         box.add(hdr, presets, payRow);
         return box;
     }
@@ -451,6 +610,29 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
             duesSummarySpan.setText(months.size() + " bulan dipilih (" + totalWajib.plus(totalDauk).formatRupiah() + ")");
             duesSummarySpan.setClassName(months.isEmpty() ? "kop-badge-warn" : "kop-badge-ok");
         }
+        if (loanSummarySpan != null) {
+            if (totalLoan.isPositive()) {
+                loanSummarySpan.setText(loanLines.size() + " pinjaman dipilih (" + totalLoan.formatRupiah() + ")");
+                loanSummarySpan.setClassName("kop-badge-ok");
+            } else {
+                loanSummarySpan.setText("Belum ada angsuran");
+                loanSummarySpan.setClassName("kop-badge-muted");
+            }
+        }
+        if (savePrintBtn != null && saveBtn != null) {
+            boolean ready = grand.isPositive();
+            savePrintBtn.setEnabled(ready);
+            saveBtn.setEnabled(ready);
+            if (ready) {
+                savePrintBtn.setText("Simpan & Cetak Struk (" + grand.formatRupiah() + ")");
+                saveBtn.setText("Simpan Tanpa Cetak (" + grand.formatRupiah() + ")");
+                if (saveHintSpan != null) saveHintSpan.setVisible(false);
+            } else {
+                savePrintBtn.setText("Simpan & Cetak Struk");
+                saveBtn.setText("Simpan Pembayaran (Tanpa Cetak)");
+                if (saveHintSpan != null) saveHintSpan.setVisible(true);
+            }
+        }
 
         Member m = currentCtx.member();
         receiptCard.updateReceipt(
@@ -469,13 +651,16 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
 
     private void submitPayment(boolean printAfter) {
         if (currentCtx == null) return;
+        if (savePrintBtn != null) savePrintBtn.setEnabled(false);
+        if (saveBtn != null) saveBtn.setEnabled(false);
         try {
             List<LoanPaymentInput> lps = new ArrayList<>();
             for (LoanInputRow lr : loanInputs.values()) {
                 lps.add(new LoanPaymentInput(
                         lr.loan().loanId(),
                         Money.of(Math.round(nz(lr.pokokField()))),
-                        Money.of(Math.round(nz(lr.bungaField())))
+                        Money.of(Math.round(nz(lr.bungaField()))),
+                        Money.of(Math.round(nz(lr.atbField())))
                 ));
             }
             String cashCode = "Bank BRI".equals(methodCombo.getValue())
@@ -499,10 +684,17 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
                     .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
 
             loadMember(currentCtx.member().id());
+            if (onDataChanged != null) {
+                onDataChanged.run();
+            }
             if (printAfter) {
-                UI.getCurrent().getPage().executeJs("setTimeout(() => window.print(), 250);");
+                ThermalReceiptData receiptData = thermalPrinterService.fromLoketReceipt(
+                        res, currentCtx.member(), currentCtx.activeLoans()
+                );
+                new ThermalReceiptDialog(receiptData, thermalPrinterService, pdfWriter).open();
             }
         } catch (DomainException ex) {
+            refreshReceipt();
             Notification.show(ex.getMessage(), 6000, Notification.Position.TOP_CENTER)
                     .addThemeVariants(NotificationVariant.LUMO_ERROR);
         }
@@ -537,11 +729,22 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
             return b;
         }).setHeader("Status").setWidth("105px").setFlexGrow(0);
         grid.addComponentColumn(r -> {
+            Button printBtn = new Button("Struk", VaadinIcon.PRINT.create(), e -> {
+                ThermalReceiptData rd = thermalPrinterService.fromLoketReceipt(r, ctx.member(), ctx.activeLoans());
+                new ThermalReceiptDialog(rd, thermalPrinterService, pdfWriter).open();
+            });
+            printBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
+            printBtn.setEnabled("POSTED".equals(r.status()));
+
             Button voidBtn = new Button("Batalkan", e -> openVoidDialog(r));
             voidBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_ERROR, ButtonVariant.LUMO_TERTIARY);
             voidBtn.setEnabled("POSTED".equals(r.status()));
-            return voidBtn;
-        }).setHeader("Aksi").setWidth("105px").setFlexGrow(0);
+
+            HorizontalLayout acts = new HorizontalLayout(printBtn, voidBtn);
+            acts.setSpacing(false);
+            acts.getStyle().set("gap", "0.2rem");
+            return acts;
+        }).setHeader("Aksi").setWidth("175px").setFlexGrow(0);
 
         grid.setItems(ctx.recentReceipts());
         card.add(title, grid);
@@ -572,6 +775,9 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
                 Notification.show("BKM " + receipt.voucherNo() + " berhasil dibatalkan.", 4500, Notification.Position.TOP_END)
                         .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
                 loadMember(currentCtx.member().id());
+                if (onDataChanged != null) {
+                    onDataChanged.run();
+                }
             } catch (DomainException ex) {
                 Notification.show(ex.getMessage(), 5000, Notification.Position.TOP_CENTER)
                         .addThemeVariants(NotificationVariant.LUMO_ERROR);
@@ -609,5 +815,5 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
                 .map(UserDetails::getUsername).orElse("system");
     }
 
-    private record LoanInputRow(ActiveLoanItem loan, NumberField pokokField, NumberField bungaField) {}
+    private record LoanInputRow(ActiveLoanItem loan, NumberField pokokField, NumberField bungaField, NumberField atbField) {}
 }

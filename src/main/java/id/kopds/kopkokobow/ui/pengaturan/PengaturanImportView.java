@@ -2,11 +2,15 @@ package id.kopds.kopkokobow.ui.pengaturan;
 
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.button.ButtonVariant;
+import com.vaadin.flow.component.checkbox.Checkbox;
 import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.formlayout.FormLayout;
+import com.vaadin.flow.component.grid.Grid;
+import com.vaadin.flow.component.grid.GridVariant;
 import com.vaadin.flow.component.html.Anchor;
 import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.html.H3;
+import com.vaadin.flow.component.html.H4;
 import com.vaadin.flow.component.html.Paragraph;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.icon.VaadinIcon;
@@ -14,51 +18,103 @@ import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.notification.NotificationVariant;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
+import com.vaadin.flow.component.radiobutton.RadioButtonGroup;
 import com.vaadin.flow.component.tabs.Tab;
 import com.vaadin.flow.component.tabs.Tabs;
+import com.vaadin.flow.component.textfield.IntegerField;
 import com.vaadin.flow.component.textfield.NumberField;
 import com.vaadin.flow.component.textfield.TextField;
+import com.vaadin.flow.component.upload.Upload;
 import com.vaadin.flow.router.PageTitle;
 import com.vaadin.flow.router.Route;
 import com.vaadin.flow.server.streams.DownloadHandler;
+import com.vaadin.flow.server.streams.UploadHandler;
+import com.vaadin.flow.server.streams.UploadMetadata;
 import com.vaadin.flow.spring.security.AuthenticationContext;
 import id.kopds.kopkokobow.reporting.application.ExcelMigrationService;
-import id.kopds.kopkokobow.reporting.domain.ExcelImportPreview;
-import id.kopds.kopkokobow.reporting.domain.ExcelImportResult;
+import id.kopds.kopkokobow.reporting.domain.MigrationAnomaly;
+import id.kopds.kopkokobow.reporting.domain.MigrationDryRunReport;
+import id.kopds.kopkokobow.reporting.domain.MigrationExecutionResult;
+import id.kopds.kopkokobow.reporting.domain.MigrationMode;
+import id.kopds.kopkokobow.reporting.domain.MigrationVerificationReport;
+import id.kopds.kopkokobow.reporting.domain.MigrationVerificationReport.CheckResult;
+import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig;
+import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig.ConnectionMode;
+import id.kopds.kopkokobow.reporting.infrastructure.CutoverSupplementTemplateWriter;
+import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.settings.application.DatabaseBackupService;
 import id.kopds.kopkokobow.settings.application.PolicySettingsService;
+import id.kopds.kopkokobow.settings.domain.AppUser;
 import id.kopds.kopkokobow.settings.domain.KoperasiPolicy;
+import id.kopds.kopkokobow.settings.domain.UserRepository;
+import id.kopds.kopkokobow.shared.application.ProfilePhotoService;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
+import id.kopds.kopkokobow.shared.domain.ProfilePhoto.OwnerType;
+import id.kopds.kopkokobow.telemetry.application.TelemetryBundleService;
+import id.kopds.kopkokobow.telemetry.application.TelemetryBundleService.FileStat;
+import id.kopds.kopkokobow.telemetry.application.TelemetryBundleService.TelemetryStatusSummary;
+import id.kopds.kopkokobow.telemetry.infrastructure.DeviceIdentityStore;
+import id.kopds.kopkokobow.ui.components.ProfileAvatar;
+import id.kopds.kopkokobow.ui.components.ProfilePhotoDialog;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.userdetails.UserDetails;
 
-import java.time.LocalDate;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Route(value = "pengaturan", layout = MainLayout.class)
-@PageTitle("Pengaturan & Import | Koperasi DS")
+@PageTitle("Pengaturan & Import | Koperasi DHS")
 @PermitAll
 public class PengaturanImportView extends VerticalLayout {
 
+    private static final String[] MONTHS_ID = {
+            "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+            "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+    };
+
     private final transient PolicySettingsService policyService;
     private final transient ExcelMigrationService migrationService;
+    private final transient CutoverSupplementTemplateWriter templateWriter;
     private final transient DatabaseBackupService backupService;
+    private final transient ThermalPrinterService thermalPrinterService;
+    private final transient TelemetryBundleService telemetryBundleService;
+    private final transient DeviceIdentityStore deviceIdentityStore;
+    private final transient UserRepository userRepository;
+    private final transient ProfilePhotoService profilePhotoService;
     private final transient AuthenticationContext authContext;
     private final String defaultExcelDir;
 
     public PengaturanImportView(
             PolicySettingsService policyService,
             ExcelMigrationService migrationService,
+            CutoverSupplementTemplateWriter templateWriter,
             DatabaseBackupService backupService,
+            ThermalPrinterService thermalPrinterService,
+            TelemetryBundleService telemetryBundleService,
+            DeviceIdentityStore deviceIdentityStore,
+            UserRepository userRepository,
+            ProfilePhotoService profilePhotoService,
             AuthenticationContext authContext,
             @Value("${kopkokobow.default-excel-dir}") String defaultExcelDir
     ) {
         this.policyService = policyService;
         this.migrationService = migrationService;
+        this.templateWriter = templateWriter;
         this.backupService = backupService;
+        this.thermalPrinterService = thermalPrinterService;
+        this.telemetryBundleService = telemetryBundleService;
+        this.deviceIdentityStore = deviceIdentityStore;
+        this.userRepository = userRepository;
+        this.profilePhotoService = profilePhotoService;
         this.authContext = authContext;
         this.defaultExcelDir = defaultExcelDir;
 
@@ -67,27 +123,39 @@ public class PengaturanImportView extends VerticalLayout {
         setPadding(false);
 
         Tab tabAturan = new Tab(VaadinIcon.SLIDERS.create(), new Span("Aturan Koperasi"));
+        Tab tabPengguna = new Tab(VaadinIcon.USERS.create(), new Span("Pengguna"));
+        Tab tabPrinter = new Tab(VaadinIcon.PRINT.create(), new Span("Printer Thermal (80mm)"));
         Tab tabImport = new Tab(VaadinIcon.FILE_TABLE.create(), new Span("Import Data Excel 2026"));
         Tab tabBackup = new Tab(VaadinIcon.DATABASE.create(), new Span("Backup Database"));
+        Tab tabTelemetry = new Tab(VaadinIcon.CHART_LINE.create(), new Span("Telemetri (OTel)"));
 
-        Tabs tabs = new Tabs(tabAturan, tabImport, tabBackup);
+        Tabs tabs = new Tabs(tabAturan, tabPengguna, tabPrinter, tabImport, tabBackup, tabTelemetry);
         tabs.setWidthFull();
 
         Div content = new Div();
         content.setWidthFull();
 
         Div panelAturan = buildAturanPanel();
+        Div panelPengguna = buildUsersPanel();
+        Div panelPrinter = buildPrinterPanel();
         Div panelImport = buildImportPanel();
         Div panelBackup = buildBackupPanel();
+        Div panelTelemetry = buildTelemetryPanel();
+        panelPengguna.setVisible(false);
+        panelPrinter.setVisible(false);
         panelImport.setVisible(false);
         panelBackup.setVisible(false);
+        panelTelemetry.setVisible(false);
 
-        content.add(panelAturan, panelImport, panelBackup);
+        content.add(panelAturan, panelPengguna, panelPrinter, panelImport, panelBackup, panelTelemetry);
 
         tabs.addSelectedChangeListener(e -> {
             panelAturan.setVisible(e.getSelectedTab() == tabAturan);
+            panelPengguna.setVisible(e.getSelectedTab() == tabPengguna);
+            panelPrinter.setVisible(e.getSelectedTab() == tabPrinter);
             panelImport.setVisible(e.getSelectedTab() == tabImport);
             panelBackup.setVisible(e.getSelectedTab() == tabBackup);
+            panelTelemetry.setVisible(e.getSelectedTab() == tabTelemetry);
         });
 
         add(tabs, content);
@@ -130,21 +198,22 @@ public class PengaturanImportView extends VerticalLayout {
         ComboBox<String> metodeBunga = new ComboBox<>("Metode Bunga");
         metodeBunga.setItems("FLAT", "MENURUN");
         metodeBunga.setValue(p.metodeBunga());
-        NumberField swkPct = pctNumber("Potongan SWK (%)", p.swkPinjamanPersen());
-        NumberField asuransiPct = pctNumber("Asuransi Perlindungan Pinj. Uang (%)", p.asuransiPinjamanPersen());
-        NumberField admPerBln = pctNumber("Adm Pinjaman per Bulan Tenor (%, tenor ÷ 10)", p.admPerBulanPersen());
-        NumberField admMin = pctNumber("Adm Pinjaman Minimum (%)", p.admMinPersen());
-        NumberField admMax = pctNumber("Adm Pinjaman Maksimum (%)", p.admMaxPersen());
-        NumberField crppuPerBln = pctNumber("CRPPU per Bulan Tenor (%)", p.crppuPerBulanPersen());
-        NumberField crppuMin = pctNumber("CRPPU Minimum (%)", p.crppuMinPersen());
-        NumberField crppuMax = pctNumber("CRPPU Maksimum (%)", p.crppuMaxPersen());
+        NumberField admPct = pctNumber("ADM Pinjaman Reguler (%)", p.admPinjamanPersen());
+        NumberField swkPct = pctNumber("SWK Reguler (%)", p.swkPinjamanPersen());
+        NumberField asuransiPct = pctNumber("Asuransi P.U.K Default (%)", p.asuransiPinjamanPersen());
+        NumberField admPerBln = pctNumber("Adm per Bulan Tenor (legacy %)", p.admPerBulanPersen());
+        NumberField admMin = pctNumber("Adm Minimum (legacy %)", p.admMinPersen());
+        NumberField admMax = pctNumber("Adm Maksimum (legacy %)", p.admMaxPersen());
+        NumberField crppuPerBln = pctNumber("Asuransi Perlind P.U.K per Bulan Tenor (%, tenor ÷ 10)", p.crppuPerBulanPersen());
+        NumberField crppuMin = pctNumber("Asuransi P.U.K Minimum (%)", p.crppuMinPersen());
+        NumberField crppuMax = pctNumber("Asuransi P.U.K Maksimum (%)", p.crppuMaxPersen());
         NumberField batasAcc = rupiahNumber("Batas Pengeluaran Wajib ACC Ketua (Rp)", p.batasAccKetua().rupiah());
 
         FormLayout f2 = new FormLayout(
                 bungaReg, bungaPendek, metodeBunga,
-                swkPct, asuransiPct, admPerBln,
-                admMin, admMax, batasAcc,
-                crppuPerBln, crppuMin, crppuMax
+                admPct, swkPct, batasAcc,
+                crppuPerBln, crppuMin, crppuMax,
+                asuransiPct, admPerBln, admMin, admMax
         );
         f2.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1), new FormLayout.ResponsiveStep("600px", 3));
         cLoan.add(h2, f2);
@@ -200,7 +269,7 @@ public class PengaturanImportView extends VerticalLayout {
                         nz(bungaReg),
                         nz(bungaPendek),
                         metodeBunga.getValue(),
-                        nz(admMin),
+                        nz(admPct),
                         nz(swkPct),
                         nz(asuransiPct),
                         nz(admPerBln),
@@ -235,120 +304,426 @@ public class PengaturanImportView extends VerticalLayout {
     }
 
     private Div buildImportPanel() {
-        Div card = new Div();
-        card.addClassName("kop-card");
-        card.setWidthFull();
+        Div wrapper = new Div();
+        wrapper.setWidthFull();
 
-        H3 title = new H3("Import Data Awal 2026 dari 6 File Excel Asli");
+        final String srcFolder = "Folder Lokal di Komputer";
+        final String srcUpload = "Unggah File Excel (.xlsx) dari Browser";
+        final Map<String, byte[]> uploadedFiles = new ConcurrentHashMap<>();
+        final MigrationDryRunReport[] lastDryRun = {null};
+        final Path[] activeSourceDir = {null};
+
+        // Top Card: Status Guardrail & Template Download
+        Div headerCard = new Div();
+        headerCard.addClassName("kop-card");
+        headerCard.getStyle().set("margin-bottom", "1rem");
+
+        H3 title = new H3("Wizard Migrasi Ground-Truth dari File Excel Lama");
         title.getStyle().set("margin", "0 0 0.35rem 0");
         Paragraph desc = new Paragraph(
-                "Membaca Nominatif Simpanan Anggota (TA 2026), Kontrol Simpanan Wajib & CRPJAK (TA 2026), "
-                        + "Nominatif Utang Anggota (TA2026 — otomatis berhenti sebelum arsip 2025), dan Tabelaris Kas Keluar (2026) "
-                        + "lalu membuat jurnal Saldo Awal 2026 yang dijamin SEIMBANG (Selisih Rp 0)."
+                "3 langkah terpandu: (1) Dry-Run & deteksi anomali rumus/desimal, "
+                        + "(2) Eksekusi migrasi atomik (Mode A atau Mode B), dan "
+                        + "(3) Verifikasi otomatis 7/7 laporan (Selisih Rp 0) dengan laporan HTML/CSV."
         );
-        desc.getStyle().set("color", "var(--kop-muted)").set("font-size", "0.85rem");
+        desc.getStyle().set("color", "var(--kop-muted)").set("font-size", "0.85rem").set("margin", "0 0 0.75rem 0");
+
+        boolean dbReady = migrationService.canRunMigration();
+        Span readinessBadge = new Span(dbReady
+                ? "Siap Migrasi — Belum ada transaksi operasional"
+                : "Migrasi Terkunci — Database sudah memiliki transaksi operasional (gunakan schema baru)");
+        readinessBadge.setClassName(dbReady ? "kop-badge-ok" : "kop-badge-err");
+
+        IntegerField fiscalYearField = new IntegerField("Tahun Buku");
+        fiscalYearField.setValue(2026);
+        fiscalYearField.setMin(2020);
+        fiscalYearField.setMax(2100);
+        fiscalYearField.setWidth("130px");
+
+        DownloadHandler templateDl = event -> {
+            int fy = fiscalYearField.getValue() == null ? 2026 : fiscalYearField.getValue();
+            byte[] bytes = templateWriter.generateTemplateBytes(fy);
+            event.attachment("Cutover_Supplement_Template_" + fy + ".xlsx");
+            event.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            event.setContentLength(bytes.length);
+            event.getOutputStream().write(bytes);
+        };
+        Anchor templateAnchor = new Anchor(templateDl, "");
+        Button templateBtn = new Button("Unduh Template Suplemen Cutover (.xlsx)", VaadinIcon.DOWNLOAD.create());
+        templateBtn.addThemeVariants(ButtonVariant.LUMO_CONTRAST);
+        templateAnchor.add(templateBtn);
+
+        HorizontalLayout topRow = new HorizontalLayout(readinessBadge, templateAnchor);
+        topRow.setWidthFull();
+        topRow.setJustifyContentMode(JustifyContentMode.BETWEEN);
+        topRow.setAlignItems(Alignment.CENTER);
+        topRow.getStyle().set("flex-wrap", "wrap").set("gap", "0.75rem");
+        headerCard.add(title, desc, topRow);
+
+        // Step 1 Card: Input Source & Parameters
+        Div step1Card = new Div();
+        step1Card.addClassName("kop-card");
+        step1Card.getStyle().set("margin-bottom", "1rem");
+        H4 s1Title = new H4("Langkah 1 — Pilih Sumber File, Parameter & Dry-Run Anomali");
+        s1Title.getStyle().set("margin", "0 0 0.75rem 0").set("font-size", "0.98rem");
+
+        RadioButtonGroup<String> sourceMode = new RadioButtonGroup<>("Sumber File Excel");
+        sourceMode.setItems(srcFolder, srcUpload);
+        sourceMode.setValue(srcFolder);
 
         TextField folderField = new TextField("Folder File Excel (.xlsx)");
         folderField.setValue(defaultExcelDir);
         folderField.setWidthFull();
 
-        NumberField kasAwalField = rupiahNumber("Saldo Awal Kas Tunai (Rp, opsional)", 0);
-        NumberField briAwalField = rupiahNumber("Saldo Awal Bank BRI (Rp, opsional)", 0);
-        FormLayout saldoForm = new FormLayout(kasAwalField, briAwalField);
+        Div uploadBox = new Div();
+        uploadBox.setVisible(false);
+        uploadBox.getStyle()
+                .set("padding", "0.75rem")
+                .set("background", "#f8fafc")
+                .set("border", "1px dashed var(--kop-border)")
+                .set("border-radius", "8px")
+                .set("margin-top", "0.35rem");
 
-        Div previewArea = new Div();
-        previewArea.getStyle().set("margin-top", "1rem");
+        HorizontalLayout fileChips = new HorizontalLayout();
+        fileChips.getStyle().set("flex-wrap", "wrap").set("gap", "0.4rem").set("margin-top", "0.5rem");
 
-        Button previewBtn = new Button("Cek Data Excel", VaadinIcon.EYE.create());
-        Button importBtn = new Button("Jalankan Import Saldo Awal 2026", VaadinIcon.UPLOAD.create());
-        importBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+        Runnable renderUploadedChips = () -> {
+            fileChips.removeAll();
+            List<String> names = new ArrayList<>(uploadedFiles.keySet());
+            names.sort(String::compareToIgnoreCase);
+            for (String fn : names) {
+                long kb = Math.max(1L, Math.round(uploadedFiles.get(fn).length / 1024.0));
+                Span chip = new Span(fn + " (" + kb + " KB)");
+                chip.setClassName("kop-badge-ok");
+                fileChips.add(chip);
+            }
+        };
 
-        previewBtn.addClickListener(e -> {
+        UploadHandler uploadHandler = UploadHandler.inMemory((UploadMetadata meta, byte[] data) -> {
+            var ui = getUI().orElse(null);
+            if (ui != null) {
+                ui.access(() -> {
+                    uploadedFiles.put(meta.fileName(), data);
+                    renderUploadedChips.run();
+                });
+            } else {
+                uploadedFiles.put(meta.fileName(), data);
+            }
+        });
+        Upload multiUpload = new Upload(uploadHandler);
+        multiUpload.setMaxFiles(10);
+        multiUpload.setMaxFileSize(25 * 1024 * 1024);
+        multiUpload.setAcceptedFileTypes(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx");
+        multiUpload.setWidthFull();
+        Button chooseFilesBtn = new Button("Pilih File Excel (.xlsx)", VaadinIcon.UPLOAD.create());
+        chooseFilesBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        multiUpload.setUploadButton(chooseFilesBtn);
+        multiUpload.setDropLabel(new Span("Tarik hingga 10 file .xlsx ke sini (termasuk Cutover_Supplement_Template.xlsx)"));
+
+        Button clearFilesBtn = new Button("Hapus Semua File", VaadinIcon.TRASH.create(), e -> {
+            uploadedFiles.clear();
+            multiUpload.clearFileList();
+            renderUploadedChips.run();
+        });
+        clearFilesBtn.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_ERROR, ButtonVariant.LUMO_SMALL);
+        uploadBox.add(multiUpload, fileChips, clearFilesBtn);
+
+        sourceMode.addValueChangeListener(e -> {
+            boolean useUpload = srcUpload.equals(e.getValue());
+            folderField.setVisible(!useUpload);
+            uploadBox.setVisible(useUpload);
+        });
+
+        ComboBox<Integer> cutoverMonthCombo = new ComboBox<>("Bulan Cutover (s/d)");
+        cutoverMonthCombo.setItems(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+        cutoverMonthCombo.setItemLabelGenerator(m -> m + " — " + MONTHS_ID[m - 1]);
+        cutoverMonthCombo.setValue(4);
+        cutoverMonthCombo.setWidth("200px");
+
+        ComboBox<MigrationMode> modeCombo = new ComboBox<>("Mode Migrasi");
+        modeCombo.setItems(MigrationMode.values());
+        modeCombo.setItemLabelGenerator(MigrationMode::label);
+        modeCombo.setValue(MigrationMode.FULL_YTD_REPLAY);
+        modeCombo.setWidthFull();
+
+        HorizontalLayout paramsRow = new HorizontalLayout(fiscalYearField, cutoverMonthCombo, modeCombo);
+        paramsRow.setWidthFull();
+        paramsRow.setAlignItems(Alignment.END);
+        paramsRow.expand(modeCombo);
+        paramsRow.getStyle().set("flex-wrap", "wrap").set("margin-top", "0.75rem");
+
+        Div dryRunResultArea = new Div();
+        dryRunResultArea.getStyle().set("margin-top", "1rem");
+
+        // Step 2 Card: Execute
+        Div step2Card = new Div();
+        step2Card.addClassName("kop-card");
+        step2Card.getStyle().set("margin-bottom", "1rem");
+        H4 s2Title = new H4("Langkah 2 — Eksekusi Migrasi & Verifikasi Ground-Truth");
+        s2Title.getStyle().set("margin", "0 0 0.5rem 0").set("font-size", "0.98rem");
+
+        Checkbox autoLockCb = new Checkbox(
+                "Kunci otomatis bulan termigrasi (1..M) sebagai snapshot v1 setelah 7/7 verifikasi PASS");
+        autoLockCb.setValue(true);
+
+        Button executeBtn = new Button("Langkah 2: Eksekusi Migrasi & Verifikasi Ground-Truth", VaadinIcon.PLAY.create());
+        executeBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+        executeBtn.setEnabled(false);
+
+        modeCombo.addValueChangeListener(e -> {
+            boolean isModeA = e.getValue() == MigrationMode.FULL_YTD_REPLAY;
+            autoLockCb.setVisible(isModeA);
+            executeBtn.setEnabled(false);
+        });
+
+        Div step3Area = new Div();
+        step3Area.setWidthFull();
+
+        Button dryRunBtn = new Button("Langkah 1: Jalankan Dry-Run & Cek Anomali", VaadinIcon.SEARCH.create());
+        dryRunBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+        dryRunBtn.getStyle().set("margin-top", "0.75rem");
+
+        dryRunBtn.addClickListener(e -> {
             try {
-                ExcelImportPreview pv = migrationService.previewFromDirectory(Path.of(folderField.getValue()));
-                previewArea.removeAll();
-                previewArea.add(renderPreview(pv));
+                int fy = fiscalYearField.getValue() == null ? 2026 : fiscalYearField.getValue();
+                int month = cutoverMonthCombo.getValue() == null ? 4 : cutoverMonthCombo.getValue();
+                MigrationMode mode = modeCombo.getValue() == null ? MigrationMode.FULL_YTD_REPLAY : modeCombo.getValue();
+
+                Path dir;
+                if (srcUpload.equals(sourceMode.getValue())) {
+                    if (uploadedFiles.isEmpty()) {
+                        throw new DomainException("Belum ada file .xlsx yang diunggah.");
+                    }
+                    dir = stageUploadedFiles(uploadedFiles);
+                } else {
+                    dir = Path.of(folderField.getValue().trim());
+                }
+
+                MigrationDryRunReport report = migrationService.dryRun(dir, mode, fy, month);
+                lastDryRun[0] = report;
+                activeSourceDir[0] = dir;
+
+                dryRunResultArea.removeAll();
+                dryRunResultArea.add(renderDryRunReport(report));
+                step3Area.removeAll();
+
+                boolean ready = migrationService.canRunMigration() && report.canExecute();
+                executeBtn.setEnabled(ready);
+                if (report.hasBlockingErrors()) {
+                    Notification.show("Dry-Run menemukan " + report.blockingErrorCount()
+                                    + " error pemblokir. Eksekusi ditahan sampai diperbaiki.",
+                            5500, Notification.Position.TOP_CENTER).addThemeVariants(NotificationVariant.LUMO_WARNING);
+                } else {
+                    Notification.show("Dry-Run selesai — 0 error pemblokir! Lanjut ke Langkah 2.",
+                            4000, Notification.Position.TOP_END).addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+                }
             } catch (Exception ex) {
-                Notification.show("Gagal membaca Excel: " + ex.getMessage(), 5000, Notification.Position.TOP_CENTER)
+                executeBtn.setEnabled(false);
+                Notification.show("Gagal Dry-Run: " + ex.getMessage(), 6000, Notification.Position.TOP_CENTER)
                         .addThemeVariants(NotificationVariant.LUMO_ERROR);
             }
         });
 
-        importBtn.addClickListener(e -> {
+        executeBtn.addClickListener(e -> {
+            if (lastDryRun[0] == null || activeSourceDir[0] == null) {
+                Notification.show("Jalankan Langkah 1 (Dry-Run) terlebih dahulu.", 4000, Notification.Position.TOP_CENTER);
+                return;
+            }
             try {
                 String actor = authContext.getAuthenticatedUser(UserDetails.class)
                         .map(UserDetails::getUsername).orElse("system");
-                ExcelImportResult res = migrationService.executeImport(
-                        Path.of(folderField.getValue()),
-                        Money.of(Math.round(nz(kasAwalField))),
-                        Money.of(Math.round(nz(briAwalField))),
-                        actor
+                MigrationDryRunReport dr = lastDryRun[0];
+                boolean lockMonths = dr.mode() == MigrationMode.FULL_YTD_REPLAY && Boolean.TRUE.equals(autoLockCb.getValue());
+
+                MigrationExecutionResult res = migrationService.executeMigration(
+                        activeSourceDir[0], dr.mode(), dr.fiscalYear(), dr.cutoverMonth(), lockMonths, actor
                 );
-                previewArea.removeAll();
-                previewArea.add(renderImportResult(res));
-                Notification.show("Import Excel 2026 berhasil & Neraca SEIMBANG (Rp 0)!", 4500, Notification.Position.TOP_END)
-                        .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+                step3Area.removeAll();
+                step3Area.add(renderStep3Verification(res));
+
+                boolean stillReady = migrationService.canRunMigration();
+                readinessBadge.setText(stillReady
+                        ? "Siap Migrasi — Belum ada transaksi operasional"
+                        : "Migrasi Terkunci — Database sudah memiliki transaksi operasional (gunakan schema baru)");
+                readinessBadge.setClassName(stillReady ? "kop-badge-ok" : "kop-badge-err");
+                executeBtn.setEnabled(false);
+
+                if (res.verification().allPassed() && !res.rolledBack()) {
+                    Notification.show("Migrasi berhasil & terverifikasi (" + res.verification().passedCount() + "/"
+                                    + res.verification().applicableCount() + " PASS)!",
+                            5000, Notification.Position.TOP_END).addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+                } else {
+                    Notification.show("Verifikasi gagal — transaksi database dibatalkan otomatis (rollback aman).",
+                            6500, Notification.Position.TOP_CENTER).addThemeVariants(NotificationVariant.LUMO_ERROR);
+                }
             } catch (Exception ex) {
-                Notification.show("Import gagal: " + ex.getMessage(), 6000, Notification.Position.TOP_CENTER)
+                Notification.show("Eksekusi migrasi gagal: " + ex.getMessage(), 6500, Notification.Position.TOP_CENTER)
                         .addThemeVariants(NotificationVariant.LUMO_ERROR);
             }
         });
 
-        HorizontalLayout actions = new HorizontalLayout(previewBtn, importBtn);
-        card.add(title, desc, folderField, saldoForm, actions, previewArea);
-        return card;
+        Paragraph step2Hint = new Paragraph(
+                "Eksekusi berjalan dalam 1 transaksi atomik. Jika salah satu pemeriksaan rekonsiliasi gagal, "
+                        + "seluruh data otomatis di-rollback sehingga database tetap bersih."
+        );
+        step2Hint.getStyle().set("font-size", "0.82rem").set("color", "var(--kop-muted)").set("margin", "0 0 0.65rem 0");
+
+        step1Card.add(s1Title, sourceMode, folderField, uploadBox, paramsRow, dryRunBtn, dryRunResultArea);
+        step2Card.add(s2Title, step2Hint, autoLockCb, new Div(executeBtn));
+        wrapper.add(headerCard, step1Card, step2Card, step3Area);
+        return wrapper;
     }
 
-    private Div renderPreview(ExcelImportPreview pv) {
+    private Path stageUploadedFiles(Map<String, byte[]> files) throws IOException {
+        Path tempDir = Files.createTempDirectory("kopds-migration-upload-");
+        for (Map.Entry<String, byte[]> e : files.entrySet()) {
+            String safeName = Path.of(e.getKey()).getFileName().toString();
+            Files.write(tempDir.resolve(safeName), e.getValue());
+        }
+        return tempDir;
+    }
+
+    private Div renderDryRunReport(MigrationDryRunReport r) {
         Div box = new Div();
         box.getStyle().set("background", "#f8fafc").set("border", "1px solid var(--kop-border)")
                 .set("border-radius", "10px").set("padding", "1rem");
-        H3 h = new H3("Ringkasan Data Excel 2026");
-        h.getStyle().set("margin", "0 0 0.65rem 0").set("font-size", "0.95rem");
 
-        Div rows = new Div();
-        rows.add(
-                summaryRow("Anggota Aktif (Nominatif Simpanan TA 2026)", pv.members().size() + " orang"),
-                summaryRow("Catatan Pembayaran Iuran 2026", pv.duesEntries().size() + " bulan-anggota"),
-                summaryRow("Total Simpanan Pokok", Money.of(pv.sumPokok()).formatRupiah()),
-                summaryRow("Total Simpanan Wajib", Money.of(pv.sumWajib()).formatRupiah()),
-                summaryRow("Total SWK", Money.of(pv.sumSwk()).formatRupiah()),
-                summaryRow("Total Simpanan Sukarela", Money.of(pv.sumSukarela()).formatRupiah()),
-                summaryRow("Total Cadangan CRPJAK / DAUK", Money.of(pv.sumCrpjak()).formatRupiah()),
-                summaryRow("Total Seluruh Simpanan", Money.of(pv.totalSimpanan()).formatRupiah()),
-                summaryRow("Pinjaman Carryover Des 2025 (" + pv.carryoverLoans().size() + " PK)", Money.of(pv.sumCarryoverSisaDes2025()).formatRupiah()),
-                summaryRow("Pinjaman Baru 2026 (" + pv.new2026Loans().size() + " PK)", Money.of(pv.sumNew2026Pokok()).formatRupiah()),
-                summaryRow("Tranche Komparador Terdeteksi", pv.komparadorTranches().size() + " tranche")
+        H4 h = new H4("Hasil Dry-Run — TA " + r.fiscalYear() + " s/d Bulan " + r.cutoverMonth());
+        h.getStyle().set("margin", "0 0 0.6rem 0").set("font-size", "0.95rem");
+
+        Span bErr = new Span("BLOCKING_ERROR: " + r.blockingErrorCount());
+        bErr.setClassName(r.blockingErrorCount() > 0 ? "kop-badge-err" : "kop-badge-ok");
+        Span bDrift = new Span("EXCEL_FORMULA_DRIFT: " + r.formulaDriftCount());
+        bDrift.setClassName(r.formulaDriftCount() > 0 ? "kop-badge-warn" : "kop-badge-muted");
+        Span bFix = new Span("AUTO_FIXED: " + r.autoFixedCount());
+        bFix.setClassName(r.autoFixedCount() > 0 ? "kop-badge-ok" : "kop-badge-muted");
+
+        HorizontalLayout badges = new HorizontalLayout(bErr, bDrift, bFix);
+        badges.getStyle().set("flex-wrap", "wrap").set("margin-bottom", "0.75rem");
+
+        Div summary = new Div();
+        summary.add(
+                summaryRow("Anggota (Nominatif Simpanan)", r.memberCount() + " orang"),
+                summaryRow("Catatan Iuran (Kontrol Wajib & CRPJAK)", r.duesCount() + " entri"),
+                summaryRow("Pinjaman Carryover / Baru", r.carryoverLoanCount() + " / " + r.newYearLoanCount() + " PK"),
+                summaryRow("Tranche Komparador (Suplemen)", r.komparadorTrancheCount() + " tranche"),
+                summaryRow("Blok Tabelaris Masuk / Keluar", r.tabelarisMasukMonthCount() + " / " + r.tabelarisKeluarMonthCount() + " bulan"),
+                summaryRow("Opening Aktiva", r.openingTotalAktiva().formatRupiah()),
+                summaryRow("Opening Kewajiban & Cadangan", r.openingTotalKewajibanCadangan().formatRupiah()),
+                summaryRow("Opening Ekuitas", r.openingTotalEkuitas().formatRupiah()),
+                summaryRow("Selisih Opening Neraca", r.openingNeracaSelisih().formatRupiah())
         );
-        box.add(h, rows);
-        if (!pv.warnings().isEmpty()) {
-            Div warn = new Div();
-            warn.getStyle().set("margin-top", "0.65rem").set("font-size", "0.78rem").set("color", "var(--kop-warning)");
-            for (String w : pv.warnings()) {
-                warn.add(new Div("⚠ " + w));
-            }
-            box.add(warn);
+
+        box.add(h, badges, summary);
+
+        if (!r.anomalies().isEmpty()) {
+            H4 ah = new H4("Daftar Anomali & Koreksi (" + r.anomalies().size() + ")");
+            ah.getStyle().set("margin", "1rem 0 0.45rem 0").set("font-size", "0.9rem");
+
+            Grid<MigrationAnomaly> grid = new Grid<>(MigrationAnomaly.class, false);
+            grid.addThemeVariants(GridVariant.LUMO_COMPACT, GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_WRAP_CELL_CONTENT);
+            grid.setWidthFull();
+            grid.setHeight("300px");
+            grid.addComponentColumn(a -> {
+                Span sp = new Span(a.severity().label());
+                sp.setClassName(switch (a.severity()) {
+                    case BLOCKING_ERROR -> "kop-badge-err";
+                    case EXCEL_FORMULA_DRIFT -> "kop-badge-warn";
+                    case AUTO_FIXED -> "kop-badge-ok";
+                });
+                return sp;
+            }).setHeader("Tingkat").setWidth("155px").setFlexGrow(0);
+            grid.addColumn(a -> a.fileName() + " [" + a.sheetName() + "]").setHeader("File / Sheet").setWidth("230px").setFlexGrow(0);
+            grid.addColumn(a -> a.rowNumber() > 0 ? String.valueOf(a.rowNumber()) : "-").setHeader("Baris").setWidth("65px").setFlexGrow(0);
+            grid.addColumn(MigrationAnomaly::code).setHeader("Kode").setWidth("190px").setFlexGrow(0);
+            grid.addColumn(MigrationAnomaly::message).setHeader("Penjelasan").setFlexGrow(2);
+            grid.addColumn(MigrationAnomaly::suggestedFix).setHeader("Saran Perbaikan").setFlexGrow(1);
+            grid.setItems(r.anomalies());
+            box.add(ah, grid);
         }
         return box;
     }
 
-    private Div renderImportResult(ExcelImportResult r) {
-        Div box = new Div();
-        box.getStyle().set("background", "var(--kop-success-soft)").set("border", "1px solid #a7f3d0")
-                .set("border-radius", "10px").set("padding", "1rem");
-        H3 h = new H3("Import Selesai — Jurnal " + r.openingVoucherNo());
-        h.getStyle().set("margin", "0 0 0.65rem 0").set("color", "var(--kop-success)").set("font-size", "0.95rem");
-        box.add(h,
-                summaryRow("Anggota Diimpor", r.memberCount() + " anggota"),
-                summaryRow("Riwayat Iuran 2026", r.duesCount() + " entri"),
-                summaryRow("Pinjaman Carryover + Baru 2026", r.carryoverLoanCount() + " + " + r.new2026LoanCount() + " PK"),
-                summaryRow("Lender & Tranche Komparador", r.komparadorLenderCount() + " lender (" + r.komparadorTrancheCount() + " tranche)"),
-                summaryRow("Total Piutang Carryover", r.totalPiutangCarryover().formatRupiah()),
-                summaryRow("Total Simpanan Anggota", r.totalSimpanan().formatRupiah()),
-                summaryRow("Dana Cadangan Penyeimbang", r.danaCadanganBalancing().formatRupiah()),
-                summaryRow("Status Neraca", (r.neracaBalanced() ? "SEIMBANG" : "TIDAK SEIMBANG") + " (Selisih " + r.neracaSelisih().formatRupiah() + ")")
+    private Div renderStep3Verification(MigrationExecutionResult res) {
+        MigrationVerificationReport vr = res.verification();
+        boolean ok = vr.allPassed() && !res.rolledBack();
+
+        Div card = new Div();
+        card.addClassName("kop-card");
+        card.getStyle().set("border", ok ? "2px solid #16a34a" : "2px solid #dc2626");
+
+        H4 title = new H4("Langkah 3 — Laporan Verifikasi Ground-Truth");
+        title.getStyle().set("margin", "0 0 0.5rem 0");
+
+        Div banner = new Div(ok
+                ? "MIGRASI BERHASIL & TERVERIFIKASI (" + vr.passedCount() + "/" + vr.applicableCount() + " PASS — Selisih Rp 0)"
+                    + (res.lockedMonthsCount() > 0 ? " • " + res.lockedMonthsCount() + " bulan dikunci sebagai snapshot v1" : "")
+                : "VERIFIKASI GAGAL (" + vr.passedCount() + "/" + vr.applicableCount()
+                    + " PASS) — Transaksi database dibatalkan otomatis (Rollback Aman)");
+        banner.getStyle()
+                .set("padding", "0.75rem 1rem")
+                .set("border-radius", "8px")
+                .set("font-weight", "700")
+                .set("margin-bottom", "0.75rem")
+                .set("background", ok ? "var(--kop-success-soft)" : "#fee2e2")
+                .set("color", ok ? "var(--kop-success)" : "#991b1b");
+
+        Div countsRow = new Div();
+        countsRow.getStyle().set("margin-bottom", "0.75rem");
+        countsRow.add(
+                summaryRow("Anggota Diimpor", res.memberCount() + " orang"),
+                summaryRow("Catatan Iuran", res.duesCount() + " entri"),
+                summaryRow("Pinjaman Carryover + Baru", res.carryoverLoanCount() + " + " + res.newYearLoanCount() + " PK (" + res.loanPaymentCount() + " pembayaran)"),
+                summaryRow("Tranche & Pembayaran Komparador", res.komparadorTrancheCount() + " tranche (" + res.komparadorPaymentCount() + " pembayaran)"),
+                summaryRow("Jurnal Terbentuk", res.journalCount() + " jurnal (Opening: " + res.openingVoucherNo() + ")")
         );
-        return box;
+
+        Grid<CheckResult> grid = new Grid<>(CheckResult.class, false);
+        grid.addThemeVariants(GridVariant.LUMO_COMPACT, GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_WRAP_CELL_CONTENT);
+        grid.setWidthFull();
+        grid.setAllRowsVisible(true);
+        grid.addColumn(CheckResult::checkNo).setHeader("No").setWidth("55px").setFlexGrow(0);
+        grid.addColumn(CheckResult::title).setHeader("Pemeriksaan").setFlexGrow(1);
+        grid.addComponentColumn(c -> {
+            Span sp = new Span(c.statusLabel());
+            sp.setClassName(c.skipped() ? "kop-badge-muted" : (c.passed() ? "kop-badge-ok" : "kop-badge-err"));
+            return sp;
+        }).setHeader("Status").setWidth("90px").setFlexGrow(0);
+        grid.addColumn(CheckResult::summary).setHeader("Ringkasan").setFlexGrow(2);
+        grid.addColumn(c -> c.discrepancies().isEmpty() ? "-" : String.join(" • ", c.discrepancies()))
+                .setHeader("Detail Selisih").setFlexGrow(2);
+        grid.setItems(vr.checks());
+
+        String baseName = "verifikasi-migrasi-" + vr.fiscalYear() + "-M" + vr.cutoverMonth();
+        DownloadHandler htmlDl = event -> {
+            byte[] bytes = vr.toHtmlBytes();
+            event.attachment(baseName + ".html");
+            event.setContentType("text/html; charset=UTF-8");
+            event.setContentLength(bytes.length);
+            event.getOutputStream().write(bytes);
+        };
+        DownloadHandler csvDl = event -> {
+            byte[] bytes = vr.toCsvBytes();
+            event.attachment(baseName + ".csv");
+            event.setContentType("text/csv; charset=UTF-8");
+            event.setContentLength(bytes.length);
+            event.getOutputStream().write(bytes);
+        };
+
+        Anchor htmlAnchor = new Anchor(htmlDl, "");
+        Button htmlBtn = new Button("Unduh Laporan Verifikasi (.html)", VaadinIcon.FILE_TEXT.create());
+        htmlBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+        htmlAnchor.add(htmlBtn);
+
+        Anchor csvAnchor = new Anchor(csvDl, "");
+        Button csvBtn = new Button("Unduh Laporan Verifikasi (.csv)", VaadinIcon.FILE_TABLE.create());
+        csvAnchor.add(csvBtn);
+
+        HorizontalLayout downloads = new HorizontalLayout(htmlAnchor, csvAnchor);
+        downloads.getStyle().set("margin-top", "0.85rem");
+
+        card.add(title, banner, countsRow, grid, downloads);
+        return card;
     }
 
     private Div buildBackupPanel() {
@@ -383,6 +758,310 @@ public class PengaturanImportView extends VerticalLayout {
         downloadLink.add(backupBtn);
 
         card.add(title, providerInfo, urlInfo, note, downloadLink);
+        return card;
+    }
+
+    private Div buildTelemetryPanel() {
+        Div wrapper = new Div();
+        wrapper.setWidthFull();
+
+        TelemetryStatusSummary initial = telemetryBundleService.getStatusSummary();
+        var id = initial.identity();
+
+        Div identityCard = new Div();
+        identityCard.addClassName("kop-card");
+        identityCard.getStyle().set("margin-bottom", "1rem");
+
+        H3 title = new H3("Identitas Laptop & File Telemetri OpenTelemetry (OTLP/JSON)");
+        title.getStyle().set("margin", "0 0 0.35rem 0").set("font-size", "1.02rem");
+        Paragraph desc = new Paragraph(
+                "Setiap klik tombol, navigasi halaman, pemanggilan service, query database, dan error printer "
+                        + "direkam otomatis ke file standar OpenTelemetry OTLP/JSON (14 hari retensi, bebas password & nilai input)."
+        );
+        desc.getStyle().set("font-size", "0.84rem").set("color", "var(--kop-muted)").set("margin", "0 0 0.75rem 0");
+
+        TextField labelField = new TextField("Nama / Label Laptop (untuk membedakan antar perangkat)");
+        labelField.setValue(id.deviceLabel());
+        labelField.setPlaceholder("Mis. Laptop Bendahara — Sumbawa");
+        labelField.setWidth("360px");
+
+        Button saveLabelBtn = new Button("Simpan Label", VaadinIcon.CHECK.create(), e -> {
+            try {
+                var updated = deviceIdentityStore.updateLabel(labelField.getValue());
+                labelField.setValue(updated.deviceLabel());
+                Notification.show("Label laptop disimpan: " + updated.deviceLabel()
+                                + " (berlaku penuh di resource OTel setelah restart).",
+                        4500, Notification.Position.TOP_END).addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+            } catch (Exception ex) {
+                Notification.show(ex.getMessage(), 4500, Notification.Position.TOP_CENTER)
+                        .addThemeVariants(NotificationVariant.LUMO_ERROR);
+            }
+        });
+        saveLabelBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+
+        HorizontalLayout labelRow = new HorizontalLayout(labelField, saveLabelBtn);
+        labelRow.setAlignItems(Alignment.END);
+        labelRow.getStyle().set("flex-wrap", "wrap").set("margin-bottom", "0.75rem");
+
+        Div metaRows = new Div();
+        metaRows.add(
+                summaryRow("Device ID (service.instance.id)", id.deviceId()),
+                summaryRow("Versi Aplikasi (service.version)", id.appVersion() + " (build: " + id.buildTime() + ")"),
+                summaryRow("Sistem Operasi / Java", id.osName() + " " + id.osVersion() + " • Java " + id.javaVersion()),
+                summaryRow("Format Ekspor", initial.modeLabel()),
+                summaryRow("Folder File Telemetri", initial.telemetryDir().toAbsolutePath().toString()),
+                summaryRow("Folder Log Aplikasi", initial.logDir().toAbsolutePath().toString())
+        );
+
+        Div fileStatsBox = new Div();
+        fileStatsBox.getStyle().set("margin-top", "0.75rem");
+
+        Runnable refreshStats = () -> {
+            fileStatsBox.removeAll();
+            TelemetryStatusSummary st = telemetryBundleService.getStatusSummary();
+            H4 fh = new H4("Status File Telemetri Lokal");
+            fh.getStyle().set("margin", "0.5rem 0 0.35rem 0").set("font-size", "0.9rem");
+            fileStatsBox.add(fh);
+            for (FileStat fs : st.files()) {
+                fileStatsBox.add(summaryRow(fs.name(), fs.formattedSize()));
+            }
+        };
+        refreshStats.run();
+
+        identityCard.add(title, desc, labelRow, metaRows, fileStatsBox);
+
+        // Card 2: Test Trace & 1-Click ZIP Support Bundle
+        Div actionCard = new Div();
+        actionCard.addClassName("kop-card");
+
+        H4 ah = new H4("Uji & Kirim Paket Telemetri untuk Debugging (WhatsApp)");
+        ah.getStyle().set("margin", "0 0 0.35rem 0").set("font-size", "0.96rem");
+        Paragraph ahNote = new Paragraph(
+                "Saat terjadi kendala di laptop ini, klik 'Unduh Paket Telemetri (.zip)' lalu kirim file tersebut ke tim pengembang "
+                        + "(juga tersedia lewat ikon System Tray di pojok kanan bawah taskbar). "
+                        + "File dapat divisualisasikan di Grafana Tempo/Loki/Prometheus via docker-compose.otel.yml & scripts/replay-otel-jsonl.py."
+        );
+        ahNote.getStyle().set("font-size", "0.83rem").set("color", "var(--kop-muted)").set("margin", "0 0 0.75rem 0");
+
+        Span lastTraceBadge = new Span();
+        lastTraceBadge.setVisible(false);
+
+        Button testTraceBtn = new Button("Uji Kirim Jejak (Test Trace)", VaadinIcon.PLAY_CIRCLE.create(), e -> {
+            String actor = authContext.getAuthenticatedUser(UserDetails.class)
+                    .map(UserDetails::getUsername).orElse("system");
+            String traceId = telemetryBundleService.emitTestTrace(actor);
+            refreshStats.run();
+            if (!traceId.isBlank()) {
+                lastTraceBadge.setText("Trace ID uji: " + traceId);
+                lastTraceBadge.setClassName("kop-badge-ok");
+                lastTraceBadge.setVisible(true);
+                Notification.show("Test trace berhasil ditulis ke otel-traces.jsonl!", 4000, Notification.Position.TOP_END)
+                        .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+            } else {
+                Notification.show("Tracer OpenTelemetry belum aktif.", 4000, Notification.Position.TOP_CENTER)
+                        .addThemeVariants(NotificationVariant.LUMO_WARNING);
+            }
+        });
+
+        Button refreshBtn = new Button("Muat Ulang Ukuran File", VaadinIcon.REFRESH.create(), e -> refreshStats.run());
+
+        DownloadHandler zipDl = event -> {
+            String actor = authContext.getAuthenticatedUser(UserDetails.class)
+                    .map(UserDetails::getUsername).orElse("system");
+            byte[] bytes = telemetryBundleService.buildTelemetryBundleZip(actor);
+            String slug = deviceIdentityStore.loadOrCreate().safeSlug();
+            if (slug.isBlank()) slug = "laptop";
+            event.attachment("kopds-telemetri-" + slug + "-" + LocalDate.now() + ".zip");
+            event.setContentType("application/zip");
+            event.setContentLength(bytes.length);
+            event.getOutputStream().write(bytes);
+        };
+        Anchor zipAnchor = new Anchor(zipDl, "");
+        Button downloadZipBtn = new Button("Unduh Paket Telemetri (.zip)", VaadinIcon.DOWNLOAD.create());
+        downloadZipBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+        zipAnchor.add(downloadZipBtn);
+
+        HorizontalLayout actions = new HorizontalLayout(zipAnchor, testTraceBtn, refreshBtn, lastTraceBadge);
+        actions.setAlignItems(Alignment.CENTER);
+        actions.getStyle().set("flex-wrap", "wrap").set("gap", "0.6rem");
+
+        actionCard.add(ah, ahNote, actions);
+        wrapper.add(identityCard, actionCard);
+        return wrapper;
+    }
+
+    private Div buildPrinterPanel() {
+        ThermalPrinterConfig cfg = thermalPrinterService.loadConfig();
+
+        Div card = new Div();
+        card.addClassName("kop-card");
+        card.setWidthFull();
+
+        H3 title = new H3("Pengaturan Printer Struk Thermal 80mm (Iware XH-80UL)");
+        title.getStyle().set("margin", "0 0 0.3rem 0").set("font-size", "1.05rem");
+        Paragraph info = new Paragraph(
+                "Pengaturan disimpan lokal per komputer di " + ThermalPrinterService.defaultConfigFile()
+                        + ". Mendukung cetak langsung ESC/POS via USB atau LAN (TCP 9100), serta PDF 80mm."
+        );
+        info.getStyle().set("font-size", "0.82rem").set("color", "var(--kop-muted)").set("margin", "0 0 0.9rem 0");
+
+        ComboBox<ConnectionMode> modeCombo = new ComboBox<>("Mode Koneksi Printer");
+        modeCombo.setItems(ConnectionMode.values());
+        modeCombo.setItemLabelGenerator(ConnectionMode::label);
+        modeCombo.setValue(cfg.mode());
+        modeCombo.setWidthFull();
+
+        ComboBox<String> usbCombo = new ComboBox<>("Nama Printer USB / Windows");
+        usbCombo.setAllowCustomValue(true);
+        usbCombo.setItems(thermalPrinterService.listInstalledPrinters());
+        if (!cfg.usbPrinterName().isBlank()) usbCombo.setValue(cfg.usbPrinterName());
+        usbCombo.setPlaceholder("Mis. IWARE XH-80UL atau POS-80");
+        usbCombo.addCustomValueSetListener(e -> usbCombo.setValue(e.getDetail()));
+        usbCombo.setWidthFull();
+
+        Button reloadPrintersBtn = new Button("Muat Ulang Daftar Printer", VaadinIcon.REFRESH.create(), e -> {
+            var list = thermalPrinterService.listInstalledPrinters();
+            usbCombo.setItems(list);
+            Notification.show("Ditemukan " + list.size() + " printer terpasang.", 2500, Notification.Position.TOP_END);
+        });
+
+        TextField lanHost = new TextField("IP Printer LAN");
+        lanHost.setValue(cfg.lanHost());
+        lanHost.setPlaceholder("192.168.1.100");
+
+        IntegerField lanPort = new IntegerField("Port LAN");
+        lanPort.setValue(cfg.lanPort());
+        lanPort.setMin(1);
+        lanPort.setMax(65535);
+
+        ComboBox<Integer> copiesCombo = new ComboBox<>("Jumlah Lembar Default");
+        copiesCombo.setItems(1, 2, 3);
+        copiesCombo.setItemLabelGenerator(c -> c + " Lembar");
+        copiesCombo.setValue(cfg.defaultCopies());
+
+        TextField bendaharaField = new TextField("Nama Bendahara di Struk");
+        bendaharaField.setValue(cfg.namaBendahara());
+
+        Checkbox allItemsCb = new Checkbox("Tampilkan lengkap 11 item (MODEL: KM)");
+        allItemsCb.setValue(cfg.showAll11Items());
+
+        Checkbox autoCutCb = new Checkbox("Potong Kertas Otomatis (Auto-Cut ESC/POS)");
+        autoCutCb.setValue(cfg.autoCut());
+
+        FormLayout form = new FormLayout(modeCombo, usbCombo, lanHost, lanPort, copiesCombo, bendaharaField);
+        form.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1), new FormLayout.ResponsiveStep("640px", 2));
+
+        HorizontalLayout checks = new HorizontalLayout(allItemsCb, autoCutCb, reloadPrintersBtn);
+        checks.setAlignItems(Alignment.CENTER);
+        checks.getStyle().set("flex-wrap", "wrap").set("margin", "0.75rem 0");
+
+        Button saveBtn = new Button("Simpan Pengaturan Printer", VaadinIcon.CHECK.create(), e -> {
+            try {
+                ThermalPrinterConfig updated = new ThermalPrinterConfig(
+                        modeCombo.getValue(),
+                        usbCombo.getValue() == null ? "" : usbCombo.getValue().trim(),
+                        lanHost.getValue(),
+                        lanPort.getValue() == null ? 9100 : lanPort.getValue(),
+                        copiesCombo.getValue() == null ? 2 : copiesCombo.getValue(),
+                        Boolean.TRUE.equals(allItemsCb.getValue()),
+                        Boolean.TRUE.equals(autoCutCb.getValue()),
+                        bendaharaField.getValue()
+                );
+                thermalPrinterService.saveConfig(updated);
+                Notification.show("Pengaturan printer berhasil disimpan!", 3500, Notification.Position.TOP_END)
+                        .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+            } catch (Exception ex) {
+                Notification.show("Gagal menyimpan: " + ex.getMessage(), 5000, Notification.Position.TOP_CENTER)
+                        .addThemeVariants(NotificationVariant.LUMO_ERROR);
+            }
+        });
+        saveBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+
+        Button testBtn = new Button("Uji Cetak (Test Print)", VaadinIcon.PRINT.create(), e -> {
+            try {
+                thermalPrinterService.printTestReceipt();
+                Notification.show("Test print terkirim ke " + thermalPrinterService.describeActivePrinter(), 4000, Notification.Position.TOP_END)
+                        .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+            } catch (DomainException ex) {
+                Notification.show(ex.getMessage(), 6500, Notification.Position.TOP_CENTER)
+                        .addThemeVariants(NotificationVariant.LUMO_ERROR);
+            }
+        });
+
+        HorizontalLayout actions = new HorizontalLayout(saveBtn, testBtn);
+        actions.getStyle().set("margin-top", "0.75rem");
+
+        card.add(title, info, form, checks, actions);
+        return card;
+    }
+
+    private Div buildUsersPanel() {
+        Div card = new Div();
+        card.addClassName("kop-card");
+        card.setWidthFull();
+
+        H3 title = new H3("Daftar Pengguna & Foto Profil");
+        title.getStyle().set("margin", "0 0 0.35rem 0").set("font-size", "1rem");
+        Paragraph info = new Paragraph("Kelola foto profil setiap akun pengurus / kasir. Jika foto belum diunggah, aplikasi otomatis menampilkan gambar inisial nama.");
+        info.getStyle().set("font-size", "0.84rem").set("color", "var(--kop-muted)").set("margin", "0 0 0.85rem 0");
+
+        Grid<AppUser> grid = new Grid<>();
+        grid.addThemeVariants(GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER, GridVariant.LUMO_COMPACT);
+        grid.setAllRowsVisible(true);
+
+        String actor = authContext.getAuthenticatedUser(UserDetails.class)
+                .map(UserDetails::getUsername).orElse("system");
+
+        grid.addComponentColumn(u -> {
+                    HorizontalLayout cell = new HorizontalLayout(ProfileAvatar.forUser(u, 34), new Span(u.fullName()));
+                    cell.setAlignItems(Alignment.CENTER);
+                    cell.setPadding(false);
+                    cell.setSpacing(false);
+                    cell.getStyle().set("gap", "0.6rem");
+                    return cell;
+                })
+                .setHeader("Nama Lengkap").setFlexGrow(2);
+        grid.addColumn(AppUser::username).setHeader("Username").setWidth("130px").setFlexGrow(0);
+        grid.addColumn(u -> u.role().displayName()).setHeader("Peran").setWidth("150px").setFlexGrow(0);
+        grid.addColumn(AppUser::title).setHeader("Jabatan").setFlexGrow(1);
+        grid.addComponentColumn(u -> {
+                    Span badge = new Span(u.active() ? "Aktif" : "Nonaktif");
+                    badge.addClassName(u.active() ? "kop-badge-ok" : "kop-badge-muted");
+                    return badge;
+                })
+                .setHeader("Status").setWidth("96px").setFlexGrow(0);
+        grid.addComponentColumn(u -> {
+                    Button btn = new Button("Foto Profil", VaadinIcon.CAMERA.create(), e ->
+                            new ProfilePhotoDialog(
+                                    OwnerType.USER,
+                                    u.id(),
+                                    u.fullName(),
+                                    u.avatarUrl(),
+                                    profilePhotoService,
+                                    actor,
+                                    () -> {
+                                        grid.setItems(userRepository.findAll());
+                                        getParent().ifPresent(p -> {
+                                            if (p instanceof MainLayout ml) {
+                                                ml.refreshUserFooter();
+                                            }
+                                        });
+                                        if (u.username().equalsIgnoreCase(actor)) {
+                                            getUI().ifPresent(ui -> ui.getChildren()
+                                                    .filter(MainLayout.class::isInstance)
+                                                    .map(MainLayout.class::cast)
+                                                    .forEach(MainLayout::refreshUserFooter));
+                                        }
+                                    }
+                            ).open()
+                    );
+                    btn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+                    return btn;
+                })
+                .setHeader("Aksi").setWidth("140px").setFlexGrow(0);
+
+        grid.setItems(userRepository.findAll());
+        card.add(title, info, grid);
         return card;
     }
 

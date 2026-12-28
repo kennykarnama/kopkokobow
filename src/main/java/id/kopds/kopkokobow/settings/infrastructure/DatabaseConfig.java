@@ -3,6 +3,7 @@ package id.kopds.kopkokobow.settings.infrastructure;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,10 +36,14 @@ public class DatabaseConfig {
         boolean isCockroach = effective.toLowerCase().contains("cockroachlabs.cloud")
                 || effective.toLowerCase().contains("26257");
         boolean isPostgres = effective.startsWith("jdbc:postgresql:");
+        String schema = extractCurrentSchema(effective);
         String label = isCockroach ? "CockroachDB Cloud"
                 : isPostgres ? "PostgreSQL"
                 : effective.startsWith("jdbc:h2:") ? "H2 (Test)"
                 : "Database";
+        if (schema != null && !schema.equalsIgnoreCase("public")) {
+            label = label + " (" + schema + ")";
+        }
         return new DatabaseInfo(label, maskPassword(effective), isCockroach);
     }
 
@@ -54,7 +59,10 @@ public class DatabaseConfig {
             config.setDriverClassName("org.postgresql.Driver");
             config.setMaximumPoolSize(5);
             config.setMinimumIdle(1);
-            config.setConnectionTimeout(15_000);
+            config.setConnectionTimeout(8_000);
+            config.setValidationTimeout(3_000);
+            config.addDataSourceProperty("connectTimeout", "4");
+            config.addDataSourceProperty("socketTimeout", "15");
         } else if (effectiveUrl.startsWith("jdbc:h2:")) {
             config.setDriverClassName("org.h2.Driver");
             config.setMaximumPoolSize(4);
@@ -62,11 +70,15 @@ public class DatabaseConfig {
 
         HikariDataSource ds = new HikariDataSource(config);
 
-        Flyway.configure()
+        FluentConfiguration flywayCfg = Flyway.configure()
                 .dataSource(ds)
-                .locations("classpath:db/migration")
-                .load()
-                .migrate();
+                .locations("classpath:db/migration");
+        String schema = extractCurrentSchema(effectiveUrl);
+        if (schema != null && !schema.isBlank()) {
+            log.info("Menjalankan Flyway pada schema: {}", schema);
+            flywayCfg.schemas(schema).defaultSchema(schema).createSchemas(true);
+        }
+        flywayCfg.load().migrate();
 
         return ds;
     }
@@ -116,7 +128,7 @@ public class DatabaseConfig {
         Properties props = new Properties();
         props.setProperty("jdbc.url", trimmed);
         try (OutputStream out = Files.newOutputStream(configFile)) {
-            props.store(out, "Koperasi DS (kopkokobow) database configuration");
+            props.store(out, "Koperasi Dana Hidup Sejahtera (DHS) database configuration");
         }
         try {
             Files.setPosixFilePermissions(configFile, Set.of(
@@ -168,6 +180,14 @@ public class DatabaseConfig {
             }
         }
         return trimmed;
+    }
+
+    public static String extractCurrentSchema(String url) {
+        if (url == null || url.isBlank()) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?i)[?&]currentSchema=([A-Za-z0-9_]+)")
+                .matcher(url);
+        return m.find() ? m.group(1) : null;
     }
 
     static String maskPassword(String url) {

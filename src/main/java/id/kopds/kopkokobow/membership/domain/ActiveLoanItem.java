@@ -29,4 +29,17 @@ public record ActiveLoanItem(
         }
         return atbBulanan.isPositive() ? atbBulanan : sisaPokok;
     }
+
+    public Money suggestedAtb(Money bayarPokok, Money bayarBunga, String metodeBunga) {
+        if (bayarPokok == null || !bayarPokok.isPositive() || bayarBunga == null || !bayarBunga.isPositive()) {
+            return Money.ZERO;
+        }
+        Money monthlyBunga = monthlyInterest(metodeBunga);
+        Money unitAtb = scheduledPrincipal();
+        if (monthlyBunga.isPositive()) {
+            long months = Math.max(1L, Math.round((double) bayarBunga.rupiah() / monthlyBunga.rupiah()));
+            return Money.of(Math.min(bayarPokok.rupiah(), months * unitAtb.rupiah()));
+        }
+        return Money.of(Math.min(bayarPokok.rupiah(), unitAtb.rupiah()));
+    }
 }

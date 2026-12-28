@@ -1,6 +1,6 @@
-# Koperasi DS (`kopkokobow`)
+# Koperasi Dana Hidup Sejahtera (DHS) — `kopkokobow`
 
-Desktop-first cooperative management and double-entry accounting system for **Koperasi Dana Hidup Sejahtera**, structured with Domain-Driven Design (DDD).
+Desktop-first cooperative management and double-entry accounting system for **Koperasi Dana Hidup Sejahtera (DHS)**, structured with Domain-Driven Design (DDD).
 
 **Tech stack:** Java 25 · Spring Boot 4.2.1 · Vaadin 25.4.0 (Aura theme) · CockroachDB / PostgreSQL · Flyway 12.11.0 · Apache POI 5.5.1
 
@@ -8,16 +8,16 @@ Desktop-first cooperative management and double-entry accounting system for **Ko
 
 ## Windows Download (Portable — No Java Install Required)
 
-Download the pre-built, self-contained Windows x64 bundle (includes Eclipse Temurin JRE 25, ~111 MB):
+Pre-built, self-contained Windows x64 bundle (includes Eclipse Temurin JRE 25, ~111 MB):
 
-- **Direct download:** [Koperasi-DS-1.0.0-windows-x64.zip](https://storage.googleapis.com/kennyf/Koperasi-DS-1.0.0-windows-x64.zip)
+- **Currently uploaded archive on GCS:** [Koperasi-DS-1.0.0-windows-x64.zip](https://storage.googleapis.com/kennyf/Koperasi-DS-1.0.0-windows-x64.zip) *(previous brand build; rebuild outputs `target/dist/Koperasi-DHS-1.0.0-windows-x64.zip`)*
 
 ### Quick Setup on Windows 10 / 11
-1. Extract `Koperasi-DS-1.0.0-windows-x64.zip` to a permanent folder (for example, `C:\Aplikasi\Koperasi-DS`).
-2. Double-click **`Buat Shortcut Desktop.bat`** once to pin **Koperasi DS** to your Desktop and Start Menu.
-3. Double-click **`Koperasi DS`** to launch. On first run, paste your PostgreSQL / CockroachDB `JDBC_DATABASE_URL` into the setup dialog and click **Simpan & Jalankan** — it is saved automatically to `%USERPROFILE%\.kopkokobow\config.properties`.
+1. Extract the downloaded ZIP to a permanent folder (for example, `C:\Aplikasi\Koperasi-DHS`).
+2. Double-click **`Buat Shortcut Desktop.bat`** once to pin **Koperasi DHS** to your Desktop and Start Menu.
+3. Double-click **`Koperasi DHS`** to launch. On first run, paste your PostgreSQL / CockroachDB `JDBC_DATABASE_URL` into the setup dialog and click **Simpan & Jalankan** — it is saved automatically to `%USERPROFILE%\.kopkokobow\config.properties`.
 
-> To close the app cleanly, right-click the cute dog icon in the Windows System Tray and choose **Keluar (Matikan Aplikasi)**.
+> To close the app cleanly, right-click the Koperasi DHS icon in the Windows System Tray and choose **Keluar (Matikan Aplikasi)**.
 
 ---
 

@@ -10,3 +10,11 @@ src/main/frontend/generated/
 .idea/
 *.iml
 .vscode/
+sample_reports/
+TODO
+desktop/node_modules/
+desktop/dist/
+desktop/resources/backend/
+desktop/resources/jre/
+*.exe
+*.dmg

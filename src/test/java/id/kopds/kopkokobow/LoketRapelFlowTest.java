@@ -44,7 +44,7 @@ class LoketRapelFlowTest {
     void rapelMultiMonthInstallmentVoidAndFullPayoffMaintainExactZeroBalance() {
         // 1. Register test member #951 with zero initial monthly dues
         var reg = membershipService.registerMember(new RegisterMemberCmd(
-                951, 951, "Wayan Rapel Uji", LocalDate.of(2026, 1, 2),
+                951, 951, "Wayan Rapel Uji", "081200000951", "Gianyar", LocalDate.of(2026, 1, 2),
                 Money.of(100_000), Money.ZERO, Money.ZERO, Money.ZERO,
                 AccountCode.KAS_TUNAI.code(), "Test Rapel"
         ), "bendahara");
@@ -117,7 +117,78 @@ class LoketRapelFlowTest {
         var ctxPaidOff = loketService.loadMemberContext(memberId, 2026);
         assertTrue(ctxPaidOff.duesMatrix().get(0).paid());
         assertTrue(ctxPaidOff.activeLoans().isEmpty(), "Pinjaman harus sudah berstatus LUNAS setelah pelunasan penuh");
+        long payoffAtb = jdbc.sql("SELECT atb_tercatat FROM loan_payments WHERE journal_id = :jid AND loan_id = :lid")
+                .param("jid", payoff.journalId()).param("lid", loanId).query(Long.class).single();
+        assertEquals(500_000L, payoffAtb, "Early full payoff with 1x interest must default ATB to 1x atb_bulanan");
         assertBalanced();
+    }
+
+    @Test
+    void atbAutoCalculationAndManualOverride() {
+        var reg = membershipService.registerMember(new RegisterMemberCmd(
+                952, 952, "Made ATB Uji", "081200000952", "Denpasar", LocalDate.of(2026, 1, 2),
+                Money.of(100_000), Money.ZERO, Money.ZERO, Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), "Test ATB"
+        ), "bendahara");
+        Long memberId = reg.member().id();
+
+        // Loan: 10.000.000, 20X, atb_bulanan = 500.000, 1.5% flat = 150.000/mo
+        KeyHolder kh = new GeneratedKeyHolder();
+        jdbc.sql("""
+                INSERT INTO loans (no_pk, member_id, loan_type, origin_category, pokok_awal, tgl_realisasi,
+                                   tenor_bulan, suku_bunga_persen, atb_bulanan, sisa_pokok_awal_tahun, sisa_pokok, status)
+                VALUES ('PK-ATB-952', :mid, 'REGULER', 'OPERATIONAL', 10000000, '2026-01-05',
+                        20, 1.5, 500000, 0, 10000000, 'BERJALAN')
+                """)
+                .param("mid", memberId)
+                .update(kh, "id");
+        Long loanId = kh.getKey().longValue();
+
+        // 1. Principal with Rp 0 interest -> default ATB == 0
+        var rNoBunga = loketService.collectPayment(new CollectPaymentCmd(
+                memberId, 2026, LocalDate.of(2026, 2, 10), AccountCode.KAS_TUNAI.code(),
+                List.of(), Money.ZERO, Money.ZERO, Money.ZERO,
+                List.of(new LoanPaymentInput(loanId, Money.of(500_000), Money.ZERO))
+        ), "bendahara");
+        assertEquals(0L, queryAtb(rNoBunga.journalId(), loanId));
+
+        // 2. Multi-month rapel (2x pokok + 2x bunga) -> default ATB == 2 * 500_000 = 1_000_000
+        var rRapel = loketService.collectPayment(new CollectPaymentCmd(
+                memberId, 2026, LocalDate.of(2026, 3, 10), AccountCode.KAS_TUNAI.code(),
+                List.of(), Money.ZERO, Money.ZERO, Money.ZERO,
+                List.of(new LoanPaymentInput(loanId, Money.of(1_000_000), Money.of(300_000)))
+        ), "bendahara");
+        assertEquals(1_000_000L, queryAtb(rRapel.journalId(), loanId));
+
+        // 3. Explicit manual override ATB persisted verbatim
+        var rManual = loketService.collectPayment(new CollectPaymentCmd(
+                memberId, 2026, LocalDate.of(2026, 4, 10), AccountCode.KAS_TUNAI.code(),
+                List.of(), Money.ZERO, Money.ZERO, Money.ZERO,
+                List.of(new LoanPaymentInput(loanId, Money.of(1_500_000), Money.of(150_000), Money.of(750_000)))
+        ), "bendahara");
+        assertEquals(750_000L, queryAtb(rManual.journalId(), loanId));
+
+        // 4. Negative manual ATB rejected
+        assertThrows(DomainException.class, () -> loketService.collectPayment(new CollectPaymentCmd(
+                memberId, 2026, LocalDate.of(2026, 5, 10), AccountCode.KAS_TUNAI.code(),
+                List.of(), Money.ZERO, Money.ZERO, Money.ZERO,
+                List.of(new LoanPaymentInput(loanId, Money.of(500_000), Money.of(150_000), Money.of(-1)))
+        ), "bendahara"));
+
+        // 5. Early full payoff with 1x interest -> default ATB == 1 * 500_000
+        var rPayoff = loketService.collectPayment(new CollectPaymentCmd(
+                memberId, 2026, LocalDate.of(2026, 6, 10), AccountCode.KAS_TUNAI.code(),
+                List.of(), Money.ZERO, Money.ZERO, Money.ZERO,
+                List.of(new LoanPaymentInput(loanId, Money.of(7_000_000), Money.of(150_000)))
+        ), "bendahara");
+        assertEquals(500_000L, queryAtb(rPayoff.journalId(), loanId));
+
+        assertBalanced();
+    }
+
+    private long queryAtb(Long journalId, Long loanId) {
+        return jdbc.sql("SELECT atb_tercatat FROM loan_payments WHERE journal_id = :jid AND loan_id = :lid")
+                .param("jid", journalId).param("lid", loanId).query(Long.class).single();
     }
 
     private void assertBalanced() {

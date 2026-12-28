@@ -84,6 +84,20 @@ public class JdbcKomparadorRepository implements KomparadorRepository {
     }
 
     @Override
+    public List<KomparadorTranche> findTranchesByMonth(int fiscalYear, int month) {
+        LocalDate start = LocalDate.of(fiscalYear, month, 1);
+        LocalDate end = start.withDayOfMonth(start.lengthOfMonth());
+        return jdbc.sql(TRANCHE_SELECT + """
+                 WHERE t.tgl_mulai >= :startDate AND t.tgl_mulai <= :endDate
+                 ORDER BY t.tgl_mulai ASC, t.id ASC
+                """)
+                .param("startDate", start.toString())
+                .param("endDate", end.toString())
+                .query(this::mapTranche)
+                .list();
+    }
+
+    @Override
     public List<KomparadorTranche> findTranches(String query, TrancheStatus statusFilter) {
         StringBuilder where = new StringBuilder(" WHERE 1=1");
         String q = query == null ? "" : query.trim();

@@ -101,6 +101,14 @@ public class PaginationBar extends HorizontalLayout {
         return pageSize;
     }
 
+    public void setPageSize(int size) {
+        if (size > 0) {
+            this.pageSize = size;
+            this.currentPage = 1;
+            sizeSelect.setValue(size);
+        }
+    }
+
     public void update(PageResult<?> result) {
         this.currentPage = result.page();
         this.pageSize = result.pageSize();

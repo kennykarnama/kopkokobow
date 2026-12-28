@@ -17,10 +17,10 @@ cp "target/$JAR_NAME" "$STAGE_DIR/"
 echo "2/3 Packaging macOS desktop app with jpackage..."
 jpackage \
   --type dmg \
-  --name "Koperasi DS" \
+  --name "Koperasi DHS" \
   --app-version "1.0.0" \
   --vendor "Koperasi Dana Hidup Sejahtera" \
-  --icon "packaging/icons/cute-dog.icns" \
+  --icon "packaging/icons/koperasi-dhs.icns" \
   --input "$STAGE_DIR" \
   --main-jar "$JAR_NAME" \
   --main-class "org.springframework.boot.loader.launch.JarLauncher" \

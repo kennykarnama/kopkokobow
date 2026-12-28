@@ -141,6 +141,18 @@ html, body {
     font-weight: 600;
 }
 
+.kop-badge-muted {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.22rem 0.65rem;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #64748b;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
 .kop-banner-cta {
     background: var(--kop-primary-soft);
     border: 1px solid #bfdbfe;
@@ -345,21 +357,239 @@ html, body {
     padding: 0.85rem 1rem;
     margin-bottom: 0.65rem;
     box-sizing: border-box;
+    transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.kop-loan-pay-card.selected {
+    background: #f0fdf4;
+    border-color: #86efac;
+}
+
+.kop-preset-btn {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    color: var(--kop-text);
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+
+.kop-preset-btn:hover {
+    border-color: var(--kop-primary);
+    background: var(--kop-primary-soft);
+}
+
+.kop-preset-btn.selected {
+    background: var(--kop-primary);
+    border-color: var(--kop-primary);
+    color: #ffffff;
+}
+
+.kop-cell-unpaid {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 6px;
+    background: #fee2e2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    vertical-align: middle;
+}
+
+.kop-cell-unpaid vaadin-icon {
+    width: 14px;
+    height: 14px;
+}
+
+.kop-cell-paid-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 6px;
+    background: #dcfce7;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+    vertical-align: middle;
+}
+
+.kop-cell-paid-icon vaadin-icon {
+    width: 14px;
+    height: 14px;
+}
+
+.kop-cell-paid {
+    color: #15803d;
+    font-size: 0.84rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.kop-cell-muted {
+    color: #94a3b8;
+    font-size: 0.78rem;
+}
+
+.kop-summary-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.6rem 0.9rem;
+    background: #ffffff;
+    border: 1px solid var(--kop-border);
+    border-radius: var(--kop-radius);
+    width: 100%;
+    box-sizing: border-box;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.kop-summary-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.72rem;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid var(--kop-border);
+    font-size: 0.83rem;
+    color: var(--kop-text);
+    white-space: nowrap;
+}
+
+.kop-summary-chip-alert {
+    border-color: #fca5a5;
+    background: #fffafa;
+}
+
+.kop-summary-chip-ok {
+    border-color: #bbf7d0;
+    background: #f0fdf4;
+}
+
+.kop-summary-chip-label {
+    color: var(--kop-muted);
+    font-weight: 500;
+}
+
+.kop-summary-chip-val {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.kop-kpi-danger {
+    border-color: #fca5a5 !important;
+    border-left: 4px solid #dc2626 !important;
+    background: #fffafa !important;
+}
+
+.kop-kpi-clickable {
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.kop-kpi-clickable:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+}
+
+.kop-friendly-grid {
+    font-size: 0.88rem;
+}
+
+.kop-tab-badge-err {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.08rem 0.42rem;
+    margin-left: 0.35rem;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 0.66rem;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+vaadin-grid::part(row-unpaid) {
+    background-color: transparent;
+}
+
+vaadin-grid::part(row-warn) {
+    background-color: transparent;
+}
+
+.kop-pill-bar {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding: 0.3rem;
+    background: #f1f5f9;
+    border: 1px solid var(--kop-border);
+    border-radius: 10px;
+    margin-bottom: 0.75rem;
+}
+
+.kop-offline-banner {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.45rem 1rem;
+    font-size: 0.82rem;
+    font-weight: 500;
+    box-sizing: border-box;
+    border-bottom: 1px solid transparent;
+}
+
+.kop-offline-banner.offline {
+    background: #fef2f2;
+    color: #991b1b;
+    border-bottom-color: #fecaca;
+}
+
+.kop-offline-banner.slow {
+    background: #fffbeb;
+    color: #92400e;
+    border-bottom-color: #fde68a;
+}
+
+/* Hide Vaadin's built-in localhost "Online" status toast so our 3-state DB health UI is the single source of truth */
+vaadin-connection-indicator .v-status-message {
+    display: none !important;
 }
 
 @media print {
+    html, body {
+        height: auto !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+    }
     vaadin-app-layout::part(navbar),
     vaadin-app-layout::part(drawer),
     .no-print {
         display: none !important;
     }
-    body * {
+    .kop-card {
+        box-shadow: none !important;
+        break-inside: avoid;
+    }
+    body:has(#kop-printable-receipt) * {
         visibility: hidden;
     }
-    #kop-printable-receipt, #kop-printable-receipt * {
+    body:has(#kop-printable-receipt) #kop-printable-receipt,
+    body:has(#kop-printable-receipt) #kop-printable-receipt * {
         visibility: visible;
     }
-    #kop-printable-receipt {
+    body:has(#kop-printable-receipt) #kop-printable-receipt {
         position: fixed;
         top: 0;
         left: 0;

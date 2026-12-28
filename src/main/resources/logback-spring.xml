@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <contextListener class="ch.qos.logback.classic.jul.LevelChangePropagator">
+        <resetJUL>true</resetJUL>
+    </contextListener>
+
+    <springProperty scope="context" name="LOG_DIR" source="kopkokobow.log.dir" defaultValue="${user.home}/.kopkokobow/logs"/>
+    <springProperty scope="context" name="TELEMETRY_DIR" source="kopkokobow.telemetry.dir" defaultValue="${user.home}/.kopkokobow/telemetry"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{traceId:-},%X{spanId:-}] [%thread] %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="APP_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/kopkokobow.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/kopkokobow.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+            <totalSizeCap>50MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <charset>UTF-8</charset>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{traceId:-},%X{spanId:-}] [%thread] %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Pure single-line OTLP/JSON rolling files -->
+    <appender name="OTEL_TRACES_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${TELEMETRY_DIR}/otel-traces.jsonl</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${TELEMETRY_DIR}/otel-traces.%d{yyyy-MM-dd}.%i.jsonl</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+            <totalSizeCap>50MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <charset>UTF-8</charset>
+            <pattern>%msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="OTEL_METRICS_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${TELEMETRY_DIR}/otel-metrics.jsonl</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${TELEMETRY_DIR}/otel-metrics.%d{yyyy-MM-dd}.%i.jsonl</fileNamePattern>
+            <maxFileSize>5MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+            <totalSizeCap>25MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <charset>UTF-8</charset>
+            <pattern>%msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="OTEL_LOGS_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${TELEMETRY_DIR}/otel-logs.jsonl</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${TELEMETRY_DIR}/otel-logs.%d{yyyy-MM-dd}.%i.jsonl</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+            <totalSizeCap>50MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <charset>UTF-8</charset>
+            <pattern>%msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Route OTLP JSON logging exporters strictly to their dedicated JSONL files -->
+    <logger name="io.opentelemetry.exporter.logging.otlp.OtlpJsonLoggingSpanExporter" level="INFO" additivity="false">
+        <appender-ref ref="OTEL_TRACES_FILE"/>
+    </logger>
+    <logger name="io.opentelemetry.exporter.logging.otlp.OtlpJsonLoggingMetricExporter" level="INFO" additivity="false">
+        <appender-ref ref="OTEL_METRICS_FILE"/>
+    </logger>
+    <logger name="io.opentelemetry.exporter.logging.otlp.OtlpJsonLoggingLogRecordExporter" level="INFO" additivity="false">
+        <appender-ref ref="OTEL_LOGS_FILE"/>
+    </logger>
+
+    <logger name="id.kopds.kopkokobow" level="INFO"/>
+    <logger name="org.flywaydb" level="INFO"/>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="APP_FILE"/>
+    </root>
+</configuration>

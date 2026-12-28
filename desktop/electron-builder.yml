@@ -1,0 +1,45 @@
+appId: id.kopds.kopkokobow
+productName: Koperasi DHS
+copyright: Copyright © 2026 Koperasi Dana Hidup Sejahtera
+
+directories:
+  output: dist
+
+toolsets:
+  nsis: "1.2.1"
+
+publish:
+  - provider: generic
+    url: https://storage.googleapis.com/kennyf/koperasi-dhs/releases
+
+files:
+  - src/**/*
+  - assets/**/*
+  - package.json
+
+extraResources:
+  - from: resources/backend/kopkokobow.jar
+    to: backend/kopkokobow.jar
+  - from: resources/jre
+    to: jre
+
+win:
+  icon: ../packaging/icons/koperasi-dhs.ico
+  target:
+    - nsis
+    - portable
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Koperasi DHS
+
+mac:
+  icon: ../packaging/icons/koperasi-dhs.icns
+  category: public.app-category.finance
+  target:
+    - dmg
+    - zip

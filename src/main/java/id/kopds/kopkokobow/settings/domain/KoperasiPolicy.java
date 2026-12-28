@@ -4,7 +4,7 @@ import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 
 /**
- * Pure Domain Policy holding all configurable rules for Koperasi DS.
+ * Pure Domain Policy holding all configurable rules for Koperasi Dana Hidup Sejahtera (DHS).
  * Enforces that SHU allocation ratios always sum to exactly 100.00%.
  */
 public record KoperasiPolicy(

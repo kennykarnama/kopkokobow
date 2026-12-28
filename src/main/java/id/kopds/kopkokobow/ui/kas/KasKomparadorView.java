@@ -30,6 +30,7 @@ import com.vaadin.flow.data.value.ValueChangeMode;
 import com.vaadin.flow.router.PageTitle;
 import com.vaadin.flow.router.Route;
 import com.vaadin.flow.spring.security.AuthenticationContext;
+import id.kopds.kopkokobow.accounting.application.TransactionAttachmentService;
 import id.kopds.kopkokobow.accounting.domain.AccountCode;
 import id.kopds.kopkokobow.funding.application.KomparadorService;
 import id.kopds.kopkokobow.funding.application.KomparadorService.CreateLenderCmd;
@@ -46,6 +47,7 @@ import id.kopds.kopkokobow.funding.domain.KomparadorTranche;
 import id.kopds.kopkokobow.funding.domain.LenderType;
 import id.kopds.kopkokobow.funding.domain.TrancheScheduleRow;
 import id.kopds.kopkokobow.funding.domain.TrancheStatus;
+import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
 import id.kopds.kopkokobow.settings.application.PolicySettingsService;
 import id.kopds.kopkokobow.settings.domain.AppUser;
 import id.kopds.kopkokobow.settings.domain.UserRepository;
@@ -64,7 +66,10 @@ import id.kopds.kopkokobow.treasury.domain.FundBalanceItem;
 import id.kopds.kopkokobow.treasury.domain.TransferDirection;
 import id.kopds.kopkokobow.treasury.domain.TreasuryAccountCategory;
 import id.kopds.kopkokobow.treasury.domain.TreasuryBalances;
+import id.kopds.kopkokobow.ui.components.AttachmentViewerDialog;
+import id.kopds.kopkokobow.ui.components.KomparadorAgreementDialog;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
+import id.kopds.kopkokobow.ui.components.ProofUploadStrip;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -78,7 +83,7 @@ import java.util.Locale;
 import java.util.Map;
 
 @Route(value = "kas", layout = MainLayout.class)
-@PageTitle("Kas & Komparador | Koperasi DS")
+@PageTitle("Kas & Komparador | Koperasi DHS")
 @PermitAll
 public class KasKomparadorView extends VerticalLayout {
 
@@ -91,6 +96,8 @@ public class KasKomparadorView extends VerticalLayout {
     private final transient PolicySettingsService policyService;
     private final transient UserRepository userRepository;
     private final transient AuthenticationContext authContext;
+    private final transient PdfReportWriter pdfWriter;
+    private final transient TransactionAttachmentService attachmentService;
 
     // Tab labels (updated with live pending count)
     private final Span danaTabLabel = new Span("Pengeluaran & 7 Pos Dana");
@@ -116,6 +123,7 @@ public class KasKomparadorView extends VerticalLayout {
 
     private List<KomparadorTranche> currentTranches = List.of();
     private final Map<Long, TrancheDraft> drafts = new LinkedHashMap<>();
+    private Runnable onDataChanged;
 
     // Treasury Tab 2: Mutasi Bank BRI
     private final Div kpiKasVal = new Div("Rp 0");
@@ -123,6 +131,7 @@ public class KasKomparadorView extends VerticalLayout {
     private final Div kpiLiqVal = new Div("Rp 0");
     private final Grid<BankTransferItem> transferGrid = new Grid<>();
     private final PaginationBar transferPager;
+    private Map<Long, Integer> transferAttCounts = Map.of();
 
     // Treasury Tab 3: Pengeluaran & 7 Pos Dana
     private final Div shuFundsStrip = new Div();
@@ -131,19 +140,25 @@ public class KasKomparadorView extends VerticalLayout {
     private final ComboBox<String> expenseStatusFilter = new ComboBox<>();
     private final Grid<ExpenseRequest> expenseGrid = new Grid<>();
     private final PaginationBar expensePager;
+    private Map<Long, Integer> expenseAttCounts = Map.of();
+    private Map<Long, Integer> pendingAttCounts = Map.of();
 
     public KasKomparadorView(
             KomparadorService komparadorService,
             TreasuryService treasuryService,
             PolicySettingsService policyService,
             UserRepository userRepository,
-            AuthenticationContext authContext
+            AuthenticationContext authContext,
+            PdfReportWriter pdfWriter,
+            TransactionAttachmentService attachmentService
     ) {
         this.komparadorService = komparadorService;
         this.treasuryService = treasuryService;
         this.policyService = policyService;
         this.userRepository = userRepository;
         this.authContext = authContext;
+        this.pdfWriter = pdfWriter;
+        this.attachmentService = attachmentService;
 
         addClassName("kop-page");
         setSpacing(true);
@@ -177,6 +192,16 @@ public class KasKomparadorView extends VerticalLayout {
 
         add(tabs, panelKomparador, panelMutasi, panelDana);
 
+        refreshAll();
+        refreshTreasury();
+    }
+
+    public void enableEmbeddedMode(Runnable onDataChanged) {
+        this.onDataChanged = onDataChanged;
+        removeClassName("kop-page");
+    }
+
+    public void refreshData() {
         refreshAll();
         refreshTreasury();
     }
@@ -418,15 +443,19 @@ public class KasKomparadorView extends VerticalLayout {
             detailBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_PRIMARY);
             detailBtn.getStyle().set("margin", "0");
 
+            Button suratBtn = new Button("Surat", VaadinIcon.FILE_TEXT_O.create(), e -> openAgreementDialog(t));
+            suratBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+            suratBtn.getStyle().set("margin", "0");
+
             Button editBtn = new Button("Ubah", e -> openEditTrancheDialog(t));
             editBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
             editBtn.getStyle().set("margin", "0");
 
-            HorizontalLayout box = new HorizontalLayout(detailBtn, editBtn);
+            HorizontalLayout box = new HorizontalLayout(detailBtn, suratBtn, editBtn);
             box.setSpacing(false);
             box.getStyle().set("gap", "0.3rem");
             return box;
-        }).setHeader("Aksi").setWidth("155px").setFlexGrow(0).setFrozenToEnd(true);
+        }).setHeader("Aksi").setWidth("225px").setFlexGrow(0).setFrozenToEnd(true);
 
         trancheGrid.addItemDoubleClickListener(e -> {
             if (e.getItem() != null) {
@@ -475,6 +504,7 @@ public class KasKomparadorView extends VerticalLayout {
 
         loadTranches();
         loadPayments(1, paymentPager.getPageSize());
+        if (onDataChanged != null) onDataChanged.run();
     }
 
     private void loadTranches() {
@@ -628,11 +658,17 @@ public class KasKomparadorView extends VerticalLayout {
         newTypeCombo.setWidthFull();
         newTypeCombo.setVisible(false);
 
+        TextField newAlamatField = new TextField("Alamat Pemodal (Opsional)");
+        newAlamatField.setPlaceholder("Mis. Kelurahan Uma Sima");
+        newAlamatField.setWidthFull();
+        newAlamatField.setVisible(false);
+
         newLenderToggle.addValueChangeListener(e -> {
             boolean isNew = Boolean.TRUE.equals(e.getValue());
             existingCombo.setVisible(!isNew);
             newNameField.setVisible(isNew);
             newTypeCombo.setVisible(isNew);
+            newAlamatField.setVisible(isNew);
         });
 
         NumberField pokokField = rupiahField("Pokok Modal Baru (Rp)", 20_000_000);
@@ -687,7 +723,7 @@ public class KasKomparadorView extends VerticalLayout {
         upd.run();
 
         VerticalLayout body = new VerticalLayout(
-                existingCombo, newLenderToggle, newNameField, newTypeCombo,
+                existingCombo, newLenderToggle, newNameField, newTypeCombo, newAlamatField,
                 equalRow(pokokField, tenorField),
                 equalRow(cicilanField, bungaField),
                 equalRow(tglPicker, cashCombo),
@@ -715,7 +751,7 @@ public class KasKomparadorView extends VerticalLayout {
                         tenorField.getValue() == null ? 0 : tenorField.getValue(),
                         tglPicker.getValue(),
                         cashAcc,
-                        null
+                        isNew ? newAlamatField.getValue() : null
                 ), currentActor());
 
                 d.close();
@@ -724,6 +760,7 @@ public class KasKomparadorView extends VerticalLayout {
                         .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
                 drafts.clear();
                 refreshAll();
+                openAgreementDialog(res.tranche());
             } catch (DomainException ex) {
                 Notification.show(ex.getMessage(), 6000, Notification.Position.TOP_CENTER)
                         .addThemeVariants(NotificationVariant.LUMO_ERROR);
@@ -845,14 +882,20 @@ public class KasKomparadorView extends VerticalLayout {
         }
 
         d.add(body);
+        Button printBtn = new Button("Cetak Perjanjian", VaadinIcon.PRINT.create(), e -> openAgreementDialog(t));
         Button editBtn = new Button("Ubah Tranche", VaadinIcon.EDIT.create(), e -> {
             d.close();
             openEditTrancheDialog(t);
         });
         Button closeBtn = new Button("Tutup", e -> d.close());
         closeBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
-        d.getFooter().add(editBtn, closeBtn);
+        d.getFooter().add(printBtn, editBtn, closeBtn);
         d.open();
+    }
+
+    private void openAgreementDialog(KomparadorTranche t) {
+        KomparadorLender lender = komparadorService.findLenderById(t.lenderId()).orElse(null);
+        new KomparadorAgreementDialog(t, lender, pdfWriter).open();
     }
 
     private void openEditTrancheDialog(KomparadorTranche t) {
@@ -1064,6 +1107,8 @@ public class KasKomparadorView extends VerticalLayout {
         nomField.addValueChangeListener(e -> updPreview.run());
         updPreview.run();
 
+        ProofUploadStrip mutasiProof = new ProofUploadStrip();
+
         Button submitBtn = new Button("Simpan Mutasi Bank BRI", VaadinIcon.EXCHANGE.create(), e -> {
             try {
                 BankTransferItem res = treasuryService.transferKasBank(new TransferCmd(
@@ -1072,6 +1117,8 @@ public class KasKomparadorView extends VerticalLayout {
                         tglPicker.getValue(),
                         descField.getValue()
                 ), currentActor());
+                attachmentService.attachAll(res.journalId(), null, mutasiProof.getStagedUploads(), currentActor());
+                mutasiProof.clear();
                 descField.clear();
                 Notification.show("Mutasi " + res.voucherNo() + " tersimpan! (" + res.nominal().formatRupiah() + ")",
                         4500, Notification.Position.TOP_END)
@@ -1085,7 +1132,7 @@ public class KasKomparadorView extends VerticalLayout {
         submitBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
         submitBtn.getStyle().set("margin", "0.75rem 0 0 0");
 
-        formCard.add(fTitle, fNote, equalRow(dirCombo, nomField), equalRow(tglPicker, descField), preview, submitBtn);
+        formCard.add(fTitle, fNote, equalRow(dirCombo, nomField), equalRow(tglPicker, descField), preview, mutasiProof, submitBtn);
 
         Div histCard = new Div();
         histCard.addClassName("kop-card");
@@ -1107,6 +1154,13 @@ public class KasKomparadorView extends VerticalLayout {
             b.addClassName("POSTED".equals(t.status()) ? "kop-badge-ok" : "kop-badge-warn");
             return b;
         }).setHeader("Status").setWidth("100px").setFlexGrow(0);
+        transferGrid.addComponentColumn(t -> proofButton(
+                transferAttCounts.getOrDefault(t.journalId(), 0),
+                t.voucherNo(),
+                t.journalId(),
+                null,
+                () -> loadTransfers(transferPager.getCurrentPage(), transferPager.getPageSize())
+        )).setHeader("Bukti").setWidth("92px").setFlexGrow(0).setTextAlign(ColumnTextAlign.CENTER);
         transferGrid.addComponentColumn(t -> {
             Button voidBtn = new Button("Batalkan", e -> openVoidTransferDialog(t));
             voidBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_ERROR, ButtonVariant.LUMO_TERTIARY);
@@ -1202,6 +1256,8 @@ public class KasKomparadorView extends VerticalLayout {
         nomField.addValueChangeListener(e -> updThreshold.run());
         updThreshold.run();
 
+        ProofUploadStrip expenseProof = new ProofUploadStrip();
+
         Button saveBtn = new Button("Simpan Pengeluaran / Pencairan", VaadinIcon.CHECK.create(), e -> {
             try {
                 if (accCombo.getValue() == null) {
@@ -1216,6 +1272,8 @@ public class KasKomparadorView extends VerticalLayout {
                         Money.of(Math.round(nz(nomField))),
                         uraianField.getValue()
                 ), currentActor(), currentUserRole());
+                attachmentService.attachAll(saved.journalId(), saved.id(), expenseProof.getStagedUploads(), currentActor());
+                expenseProof.clear();
                 uraianField.clear();
                 String msg = saved.status() == ExpenseRequestStatus.DISETUJUI
                         ? "Pengeluaran " + saved.requestNo() + " dibukukan (" + saved.voucherNo() + ")."
@@ -1237,7 +1295,7 @@ public class KasKomparadorView extends VerticalLayout {
         actionRow.expand(thresholdBadge);
         actionRow.getStyle().set("margin-top", "0.75rem").set("flex-wrap", "wrap").set("gap", "0.5rem");
 
-        formCard.add(eTitle, equalRow(catCombo, accCombo), equalRow(srcCombo, nomField), equalRow(tglPicker, uraianField), actionRow);
+        formCard.add(eTitle, equalRow(catCombo, accCombo), equalRow(srcCombo, nomField), equalRow(tglPicker, uraianField), expenseProof, actionRow);
 
         // 3. Pending Approval Queue Card (Ketua & Bendahara)
         pendingExpenseCard.addClassName("kop-card");
@@ -1256,6 +1314,13 @@ public class KasKomparadorView extends VerticalLayout {
                 .setTextAlign(ColumnTextAlign.END).setPartNameGenerator(r -> "tabular-nums").setWidth("135px").setFlexGrow(0);
         pendingExpenseGrid.addColumn(ExpenseRequest::uraian).setHeader("Uraian").setFlexGrow(1);
         pendingExpenseGrid.addColumn(ExpenseRequest::requestedBy).setHeader("Pemohon").setWidth("95px").setFlexGrow(0);
+        pendingExpenseGrid.addComponentColumn(r -> proofButton(
+                pendingAttCounts.getOrDefault(r.id(), 0),
+                r.requestNo(),
+                r.journalId(),
+                r.id(),
+                this::refreshTreasury
+        )).setHeader("Bukti").setWidth("92px").setFlexGrow(0).setTextAlign(ColumnTextAlign.CENTER);
         pendingExpenseGrid.addComponentColumn(r -> {
             boolean allowed = treasuryService.canApprove(currentUserRole());
             Button accBtn = new Button("Setujui & Cairkan", e -> {
@@ -1332,6 +1397,13 @@ public class KasKomparadorView extends VerticalLayout {
             b.addClassName(cls);
             return b;
         }).setHeader("Status").setWidth("115px").setFlexGrow(0);
+        expenseGrid.addComponentColumn(r -> proofButton(
+                expenseAttCounts.getOrDefault(r.id(), 0),
+                r.requestNo(),
+                r.journalId(),
+                r.id(),
+                () -> loadExpenses(expensePager.getCurrentPage(), expensePager.getPageSize())
+        )).setHeader("Bukti").setWidth("92px").setFlexGrow(0).setTextAlign(ColumnTextAlign.CENTER);
         expenseGrid.addComponentColumn(r -> {
             Button voidBtn = new Button("Batalkan", e -> openVoidExpenseDialog(r));
             voidBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_ERROR, ButtonVariant.LUMO_TERTIARY);
@@ -1369,15 +1441,22 @@ public class KasKomparadorView extends VerticalLayout {
                 : "Pengeluaran & 7 Pos Dana");
 
         List<ExpenseRequest> pendingItems = treasuryService.listExpenseRequestsPage(ExpenseRequestStatus.MENUNGGU_ACC, 1, 50).items();
+        pendingAttCounts = attachmentService.countByExpenseRequestIds(
+                pendingItems.stream().map(ExpenseRequest::id).toList()
+        );
         pendingExpenseGrid.setItems(pendingItems);
         pendingExpenseCard.setVisible(!pendingItems.isEmpty());
 
         loadTransfers(1, transferPager.getPageSize());
         loadExpenses(1, expensePager.getPageSize());
+        if (onDataChanged != null) onDataChanged.run();
     }
 
     private void loadTransfers(int page, int pageSize) {
         PageResult<BankTransferItem> res = treasuryService.listBankTransfersPage(FISCAL_YEAR, page, pageSize);
+        transferAttCounts = attachmentService.countByJournalIds(
+                res.items().stream().map(BankTransferItem::journalId).toList()
+        );
         transferGrid.setItems(res.items());
         transferPager.update(res);
     }
@@ -1390,8 +1469,27 @@ public class KasKomparadorView extends VerticalLayout {
             default -> null;
         };
         PageResult<ExpenseRequest> res = treasuryService.listExpenseRequestsPage(filter, page, pageSize);
+        expenseAttCounts = attachmentService.countByExpenseRequestIds(
+                res.items().stream().map(ExpenseRequest::id).toList()
+        );
         expenseGrid.setItems(res.items());
         expensePager.update(res);
+    }
+
+    private Button proofButton(int count, String label, Long journalId, Long expenseId, Runnable onChanged) {
+        Button btn = new Button(
+                count > 0 ? "Bukti (" + count + ")" : "+ Bukti",
+                VaadinIcon.PAPERCLIP.create(),
+                e -> new AttachmentViewerDialog(label, journalId, expenseId, attachmentService, true, currentActor(), onChanged).open()
+        );
+        btn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        if (count > 0) {
+            btn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+        } else {
+            btn.addThemeVariants(ButtonVariant.LUMO_TERTIARY);
+        }
+        btn.getStyle().set("margin", "0");
+        return btn;
     }
 
     private void openVoidTransferDialog(BankTransferItem item) {

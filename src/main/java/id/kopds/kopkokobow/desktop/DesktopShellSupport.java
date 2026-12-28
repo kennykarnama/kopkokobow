@@ -27,6 +27,8 @@ import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -114,7 +116,7 @@ public final class DesktopShellSupport {
             panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
 
             JLabel intro = new JLabel(
-                    "<html><b>Selamat datang di Koperasi DS!</b><br>"
+                    "<html><b>Selamat datang di Koperasi Dana Hidup Sejahtera (DHS)!</b><br>"
                             + "Masukkan URL koneksi database CockroachDB / PostgreSQL untuk pertama kali.<br>"
                             + "URL akan disimpan otomatis di:<br>"
                             + "<code>" + escapeHtml(configPath) + "</code></html>"
@@ -147,7 +149,7 @@ public final class DesktopShellSupport {
             int choice = JOptionPane.showOptionDialog(
                     null,
                     panel,
-                    "Pengaturan Awal Database — Koperasi DS",
+                    "Pengaturan Awal Database — Koperasi DHS",
                     JOptionPane.OK_CANCEL_OPTION,
                     JOptionPane.PLAIN_MESSAGE,
                     null,
@@ -229,15 +231,24 @@ public final class DesktopShellSupport {
     }
 
     public static synchronized void installSystemTray(String url, Runnable shutdownAction) {
+        installSystemTray(url, null, null, shutdownAction);
+    }
+
+    public static synchronized void installSystemTray(
+            String url,
+            Runnable exportTelemetryAction,
+            Runnable openLogsAction,
+            Runnable shutdownAction
+    ) {
         if (GraphicsEnvironment.isHeadless() || !SystemTray.isSupported()) {
             return;
         }
         if (activeTrayIcon != null) {
             return;
         }
-        try (InputStream in = DesktopShellSupport.class.getResourceAsStream("/icons/cute-dog-tray.png")) {
+        try (InputStream in = DesktopShellSupport.class.getResourceAsStream("/icons/koperasi-dhs-tray.png")) {
             if (in == null) {
-                log.warn("Ikon system tray /icons/cute-dog-tray.png tidak ditemukan.");
+                log.warn("Ikon system tray /icons/koperasi-dhs-tray.png tidak ditemukan.");
                 return;
             }
             Image image = ImageIO.read(in);
@@ -248,9 +259,23 @@ public final class DesktopShellSupport {
 
             PopupMenu menu = new PopupMenu();
 
-            MenuItem openItem = new MenuItem("Buka Koperasi DS");
+            MenuItem openItem = new MenuItem("Buka Koperasi DHS");
             openItem.addActionListener(e -> openAppWindow(url));
             menu.add(openItem);
+
+            if (exportTelemetryAction != null || openLogsAction != null) {
+                menu.addSeparator();
+            }
+            if (exportTelemetryAction != null) {
+                MenuItem exportItem = new MenuItem("Simpan Paket Telemetri (.zip)");
+                exportItem.addActionListener(e -> new Thread(exportTelemetryAction, "tray-telemetry-export").start());
+                menu.add(exportItem);
+            }
+            if (openLogsAction != null) {
+                MenuItem logsItem = new MenuItem("Buka Folder Log");
+                logsItem.addActionListener(e -> openLogsAction.run());
+                menu.add(logsItem);
+            }
 
             menu.addSeparator();
 
@@ -261,7 +286,7 @@ public final class DesktopShellSupport {
             });
             menu.add(exitItem);
 
-            TrayIcon trayIcon = new TrayIcon(image, "Koperasi DS — Berjalan di " + url, menu);
+            TrayIcon trayIcon = new TrayIcon(image, "Koperasi DHS — Berjalan di " + url, menu);
             trayIcon.setImageAutoSize(true);
             trayIcon.addActionListener(e -> openAppWindow(url));
 
@@ -269,6 +294,25 @@ public final class DesktopShellSupport {
             activeTrayIcon = trayIcon;
         } catch (Exception e) {
             log.warn("Gagal memasang ikon system tray: {}", e.getMessage());
+        }
+    }
+
+    public static void openFolder(Path folder) {
+        if (folder == null) return;
+        try {
+            Files.createDirectories(folder);
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                Desktop.getDesktop().open(folder.toFile());
+                return;
+            }
+            String os = System.getProperty("os.name", "").toLowerCase();
+            if (os.contains("win")) {
+                new ProcessBuilder("explorer.exe", folder.toAbsolutePath().toString()).start();
+            } else if (os.contains("mac")) {
+                new ProcessBuilder("open", folder.toAbsolutePath().toString()).start();
+            }
+        } catch (Exception ex) {
+            log.warn("Gagal membuka folder {}: {}", folder, ex.getMessage());
         }
     }
 

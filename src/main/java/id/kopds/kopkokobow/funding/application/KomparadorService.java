@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class KomparadorService {
@@ -258,6 +259,13 @@ public class KomparadorService {
         return komparadorRepository.findAllLenders();
     }
 
+    public Optional<KomparadorLender> findLenderById(Long lenderId) {
+        if (lenderId == null) {
+            return Optional.empty();
+        }
+        return komparadorRepository.findLenderById(lenderId);
+    }
+
     public List<KomparadorTranche> listTranches(String query, TrancheStatus statusFilter) {
         return komparadorRepository.findTranches(query, statusFilter);
     }
@@ -321,6 +329,10 @@ public class KomparadorService {
         return AccountCode.BANK_BRI.code().equals(raw)
                 ? AccountCode.BANK_BRI.code()
                 : AccountCode.KAS_TUNAI.code();
+    }
+
+    public List<KomparadorTranche> listTranchesByMonth(int fiscalYear, int month) {
+        return komparadorRepository.findTranchesByMonth(fiscalYear, month);
     }
 
     public record CreateLenderCmd(String nama, LenderType jenis, String catatan) {}
