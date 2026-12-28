@@ -4,6 +4,8 @@ import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.MemberNumber;
 import id.kopds.kopkokobow.shared.domain.Money;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 
 /**
@@ -22,11 +24,23 @@ public record Member(
         String catatan,
         SavingsSnapshot savings,
         Money activeLoanPrincipal,
-        int activeLoanCount
+        int activeLoanCount,
+        String profilePhotoUpdatedAt
 ) {
     public Member {
         if (savings == null) savings = SavingsSnapshot.ZERO;
         if (activeLoanPrincipal == null) activeLoanPrincipal = Money.ZERO;
+    }
+
+    public boolean hasProfilePhoto() {
+        return profilePhotoUpdatedAt != null && !profilePhotoUpdatedAt.isBlank();
+    }
+
+    public String avatarUrl() {
+        if (!hasProfilePhoto() || id == null) {
+            return null;
+        }
+        return "/api/avatars/members/" + id + "?v=" + URLEncoder.encode(profilePhotoUpdatedAt, StandardCharsets.UTF_8);
     }
 
     public void requireActive() {

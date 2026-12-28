@@ -32,9 +32,13 @@ import id.kopds.kopkokobow.settings.domain.UserRole;
 import id.kopds.kopkokobow.settings.infrastructure.DatabaseHealthService;
 import id.kopds.kopkokobow.settings.infrastructure.DatabaseHealthService.ConnectionState;
 import id.kopds.kopkokobow.settings.infrastructure.DatabaseHealthService.HealthStatus;
+import id.kopds.kopkokobow.shared.application.ProfilePhotoService;
+import id.kopds.kopkokobow.shared.domain.ProfilePhoto.OwnerType;
 import id.kopds.kopkokobow.telemetry.infrastructure.OpenTelemetryConfig.OtelDomainMeters;
 import id.kopds.kopkokobow.telemetry.infrastructure.TelemetrySanitizer;
 import id.kopds.kopkokobow.ui.audit.AuditTrailView;
+import id.kopds.kopkokobow.ui.components.ProfileAvatar;
+import id.kopds.kopkokobow.ui.components.ProfilePhotoDialog;
 import id.kopds.kopkokobow.ui.laporan.PembukuanLaporanView;
 import id.kopds.kopkokobow.ui.pengaturan.PengaturanImportView;
 import id.kopds.kopkokobow.ui.workspace.MejaKerjaView;
@@ -59,9 +63,11 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
     private final Div statusBanner = new Div();
     private final transient AuthenticationContext authContext;
     private final transient UserRepository userRepository;
+    private final transient ProfilePhotoService profilePhotoService;
     private final transient DatabaseHealthService databaseHealthService;
     private final transient ObjectProvider<Tracer> tracerProvider;
     private final transient ObjectProvider<OtelDomainMeters> metersProvider;
+    private final Div userFooter = new Div();
 
     private ConnectionState lastKnownState;
     private boolean slowBannerDismissed = false;
@@ -70,12 +76,14 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
     public MainLayout(
             AuthenticationContext authContext,
             UserRepository userRepository,
+            ProfilePhotoService profilePhotoService,
             DatabaseHealthService databaseHealthService,
             ObjectProvider<Tracer> tracerProvider,
             ObjectProvider<OtelDomainMeters> metersProvider
     ) {
         this.authContext = authContext;
         this.userRepository = userRepository;
+        this.profilePhotoService = profilePhotoService;
         this.databaseHealthService = databaseHealthService;
         this.tracerProvider = tracerProvider;
         this.metersProvider = metersProvider;
@@ -179,33 +187,10 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
         Scroller scroller = new Scroller(nav);
         scroller.setSizeFull();
 
-        Div footer = new Div();
-        footer.addClassName("kop-sidebar-footer");
-        String userLabel = "Pengguna";
-        String roleLabel = "";
-        var maybeUser = authContext.getAuthenticatedUser(UserDetails.class);
-        if (maybeUser.isPresent()) {
-            String username = maybeUser.get().getUsername();
-            AppUser appUser = userRepository.findByUsername(username).orElse(null);
-            if (appUser != null) {
-                userLabel = appUser.fullName();
-                roleLabel = appUser.role().displayName();
-            } else {
-                userLabel = username;
-            }
-        }
+        userFooter.addClassName("kop-sidebar-footer");
+        refreshUserFooter();
 
-        Div nameEl = new Div(userLabel);
-        nameEl.getStyle().set("font-weight", "600").set("color", "var(--kop-text)");
-        Div roleEl = new Div(roleLabel);
-        roleEl.getStyle().set("font-size", "0.72rem").set("color", "var(--kop-muted)").set("margin-bottom", "0.55rem");
-
-        Button logoutBtn = new Button("Keluar Akun", VaadinIcon.SIGN_OUT.create(), e -> authContext.logout());
-        logoutBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
-        logoutBtn.setWidthFull();
-        footer.add(nameEl, roleEl, logoutBtn);
-
-        VerticalLayout drawerContent = new VerticalLayout(brand, scroller, footer);
+        VerticalLayout drawerContent = new VerticalLayout(brand, scroller, userFooter);
         drawerContent.setPadding(false);
         drawerContent.setSpacing(false);
         drawerContent.setSizeFull();
@@ -213,6 +198,76 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
         drawerContent.expand(scroller);
 
         addToDrawer(drawerContent);
+    }
+
+    public void refreshUserFooter() {
+        userFooter.removeAll();
+        String userLabel = "Pengguna";
+        String roleLabel = "";
+        AppUser currentUser = null;
+        var maybeUser = authContext.getAuthenticatedUser(UserDetails.class);
+        if (maybeUser.isPresent()) {
+            String username = maybeUser.get().getUsername();
+            currentUser = userRepository.findByUsername(username).orElse(null);
+            if (currentUser != null) {
+                userLabel = currentUser.fullName();
+                roleLabel = currentUser.role().displayName();
+            } else {
+                userLabel = username;
+            }
+        }
+
+        final AppUser editableUser = currentUser;
+        ProfileAvatar avatar = editableUser != null
+                ? ProfileAvatar.forUser(editableUser, 40)
+                : ProfileAvatar.forPreview(userLabel, null, 40);
+        if (editableUser != null) {
+            avatar.getStyle().set("cursor", "pointer");
+            avatar.getElement().setAttribute("title", "Klik untuk ubah foto profil");
+            avatar.getElement().addEventListener("click", e -> openUserPhotoDialog(editableUser));
+        }
+
+        Div nameEl = new Div(userLabel);
+        nameEl.getStyle().set("font-weight", "600").set("color", "var(--kop-text)").set("font-size", "0.86rem").set("line-height", "1.2");
+        Div roleEl = new Div(roleLabel);
+        roleEl.getStyle().set("font-size", "0.72rem").set("color", "var(--kop-muted)");
+
+        Div meta = new Div(nameEl, roleEl);
+        meta.getStyle().set("min-width", "0");
+
+        HorizontalLayout userRow = new HorizontalLayout(avatar, meta);
+        userRow.setAlignItems(FlexComponent.Alignment.CENTER);
+        userRow.setWidthFull();
+        userRow.setPadding(false);
+        userRow.setSpacing(false);
+        userRow.getStyle().set("gap", "0.6rem").set("margin-bottom", "0.55rem");
+        userRow.expand(meta);
+
+        userFooter.add(userRow);
+
+        if (editableUser != null) {
+            Button photoBtn = new Button("Foto Profil", VaadinIcon.CAMERA.create(), e -> openUserPhotoDialog(editableUser));
+            photoBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
+            photoBtn.setWidthFull();
+            userFooter.add(photoBtn);
+        }
+
+        Button logoutBtn = new Button("Keluar Akun", VaadinIcon.SIGN_OUT.create(), e -> authContext.logout());
+        logoutBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
+        logoutBtn.setWidthFull();
+        userFooter.add(logoutBtn);
+    }
+
+    private void openUserPhotoDialog(AppUser user) {
+        new ProfilePhotoDialog(
+                OwnerType.USER,
+                user.id(),
+                user.fullName(),
+                user.avatarUrl(),
+                profilePhotoService,
+                user.username(),
+                this::refreshUserFooter
+        ).open();
     }
 
     private UserRole currentRole() {

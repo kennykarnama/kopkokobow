@@ -23,6 +23,7 @@ import com.vaadin.flow.component.textfield.IntegerField;
 import com.vaadin.flow.component.textfield.NumberField;
 import com.vaadin.flow.component.textfield.TextArea;
 import com.vaadin.flow.component.textfield.TextField;
+import com.vaadin.flow.component.upload.Upload;
 import com.vaadin.flow.data.value.ValueChangeMode;
 import com.vaadin.flow.component.UI;
 import com.vaadin.flow.router.BeforeEnterEvent;
@@ -30,6 +31,8 @@ import com.vaadin.flow.router.BeforeEnterObserver;
 import com.vaadin.flow.router.PageTitle;
 import com.vaadin.flow.router.QueryParameters;
 import com.vaadin.flow.router.Route;
+import com.vaadin.flow.server.streams.UploadHandler;
+import com.vaadin.flow.server.streams.UploadMetadata;
 import id.kopds.kopkokobow.ui.loket.LoketAnggotaView;
 import id.kopds.kopkokobow.ui.pinjaman.PinjamanView;
 import com.vaadin.flow.spring.security.AuthenticationContext;
@@ -50,11 +53,15 @@ import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
 import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.settings.application.PolicySettingsService;
 import id.kopds.kopkokobow.settings.domain.KoperasiPolicy;
+import id.kopds.kopkokobow.shared.application.ProfilePhotoService;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.shared.domain.PageResult;
+import id.kopds.kopkokobow.shared.domain.ProfilePhoto.OwnerType;
 import id.kopds.kopkokobow.ui.components.MemberExitInvoiceDialog;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
+import id.kopds.kopkokobow.ui.components.ProfileAvatar;
+import id.kopds.kopkokobow.ui.components.ProfilePhotoDialog;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -73,6 +80,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
     private final transient PolicySettingsService policyService;
     private final transient PdfReportWriter pdfWriter;
     private final transient ThermalPrinterService thermalPrinterService;
+    private final transient ProfilePhotoService profilePhotoService;
     private final transient AuthenticationContext authContext;
 
     private final ComboBox<MemberSearchBy> searchBy = new ComboBox<>();
@@ -92,12 +100,14 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
             PolicySettingsService policyService,
             PdfReportWriter pdfWriter,
             ThermalPrinterService thermalPrinterService,
+            ProfilePhotoService profilePhotoService,
             AuthenticationContext authContext
     ) {
         this.membershipService = membershipService;
         this.policyService = policyService;
         this.pdfWriter = pdfWriter;
         this.thermalPrinterService = thermalPrinterService;
+        this.profilePhotoService = profilePhotoService;
         this.authContext = authContext;
 
         addClassName("kop-page");
@@ -200,7 +210,14 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
                 .setHeader("Urut").setWidth("64px").setFlexGrow(0);
         listGrid.addColumn(m -> m.noAnggota().formatted())
                 .setHeader("No. Agt").setWidth("76px").setFlexGrow(0);
-        listGrid.addColumn(Member::nama)
+        listGrid.addComponentColumn(m -> {
+                    HorizontalLayout cell = new HorizontalLayout(ProfileAvatar.forMember(m, 30), new Span(m.nama()));
+                    cell.setAlignItems(Alignment.CENTER);
+                    cell.setPadding(false);
+                    cell.setSpacing(false);
+                    cell.getStyle().set("gap", "0.5rem");
+                    return cell;
+                })
                 .setHeader("Nama Anggota").setFlexGrow(1);
         listGrid.addColumn(m -> m.savings().totalAll().formatPlain())
                 .setHeader("Simpanan (Rp)")
@@ -256,7 +273,13 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         // Header
         HorizontalLayout hdr = new HorizontalLayout();
         hdr.setWidthFull();
-        hdr.setAlignItems(Alignment.START);
+        hdr.setAlignItems(Alignment.CENTER);
+        hdr.getStyle().set("gap", "0.9rem");
+
+        ProfileAvatar detailAvatar = ProfileAvatar.forMember(m, 64);
+        detailAvatar.getStyle().set("cursor", "pointer");
+        detailAvatar.getElement().setAttribute("title", "Klik untuk ubah foto profil");
+        detailAvatar.getElement().addEventListener("click", e -> openPhotoDialog(m));
 
         Div titleWrap = new Div();
         Div metaRow = new Div();
@@ -283,7 +306,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
             titleWrap.add(noteEl);
         }
 
-        hdr.add(titleWrap);
+        hdr.add(detailAvatar, titleWrap);
         hdr.expand(titleWrap);
 
         // Action Buttons
@@ -313,6 +336,9 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         Button editBtn = new Button("Edit Profil", VaadinIcon.EDIT.create(), e -> openEditDialog(m));
         editBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
 
+        Button photoBtn = new Button("Foto Profil", VaadinIcon.CAMERA.create(), e -> openPhotoDialog(m));
+        photoBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+
         Button tarikBtn = new Button("Tarik Sukarela", VaadinIcon.MONEY_WITHDRAW.create(), e -> openWithdrawDialog(m));
         tarikBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_PRIMARY);
         tarikBtn.setEnabled(isActive);
@@ -325,7 +351,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         klaimBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_ERROR);
         klaimBtn.setEnabled(isActive);
 
-        HorizontalLayout actions = new HorizontalLayout(loketBtn, pinjamanBtn, editBtn, tarikBtn, keluarBtn, klaimBtn);
+        HorizontalLayout actions = new HorizontalLayout(loketBtn, pinjamanBtn, editBtn, photoBtn, tarikBtn, keluarBtn, klaimBtn);
         if (m.status() == MemberStatus.KELUAR) {
             Button buktiKeluarBtn = new Button("Bukti Keluar (PDF / Struk)", VaadinIcon.PRINT.create(),
                     e -> openExitInvoiceDialog(m.id()));
@@ -407,6 +433,68 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
 
         TextField nama = new TextField("Nama Lengkap Anggota");
         nama.setRequiredIndicatorVisible(true);
+        nama.setValueChangeMode(ValueChangeMode.EAGER);
+
+        // Optional profile photo strip with live initial preview
+        final String[] pendingPhotoName = {null};
+        final String[] pendingPhotoType = {null};
+        final byte[][] pendingPhotoBytes = {null};
+
+        ProfileAvatar regPreview = ProfileAvatar.forPreview("", null, 56);
+        nama.addValueChangeListener(e -> {
+            if (pendingPhotoBytes[0] == null) {
+                regPreview.updateInitials(e.getValue());
+            }
+        });
+
+        UploadHandler regPhotoHandler = UploadHandler.inMemory((UploadMetadata meta, byte[] data) -> {
+            UI ui = dialog.getUI().orElse(UI.getCurrent());
+            com.vaadin.flow.server.Command apply = () -> {
+                pendingPhotoName[0] = meta.fileName();
+                pendingPhotoType[0] = meta.contentType();
+                pendingPhotoBytes[0] = data;
+                regPreview.setPreviewBytes(data, meta.contentType());
+            };
+            if (ui != null) {
+                ui.access(apply);
+            } else {
+                apply.execute();
+            }
+        });
+        Upload regPhotoUpload = new Upload(regPhotoHandler);
+        regPhotoUpload.setMaxFiles(1);
+        regPhotoUpload.setMaxFileSize((int) ProfilePhotoService.MAX_RAW_BYTES);
+        regPhotoUpload.setAcceptedFileTypes("image/jpeg", "image/png", "image/webp", ".jpg", ".jpeg", ".png", ".webp");
+        Button regPhotoBtn = new Button("Pilih Foto Profil (Opsional)", VaadinIcon.CAMERA.create());
+        regPhotoBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        regPhotoUpload.setUploadButton(regPhotoBtn);
+        regPhotoUpload.setDropLabel(new Span("Kosongkan untuk pakai inisial"));
+
+        Button resetPhotoBtn = new Button("Reset Inisial", e -> {
+            pendingPhotoName[0] = null;
+            pendingPhotoType[0] = null;
+            pendingPhotoBytes[0] = null;
+            regPhotoUpload.clearFileList();
+            regPreview.clearImage();
+            regPreview.updateInitials(nama.getValue());
+        });
+        resetPhotoBtn.addThemeVariants(ButtonVariant.LUMO_TERTIARY_INLINE, ButtonVariant.LUMO_SMALL);
+
+        VerticalLayout regPhotoControls = new VerticalLayout(regPhotoUpload, resetPhotoBtn);
+        regPhotoControls.setPadding(false);
+        regPhotoControls.setSpacing(false);
+        regPhotoControls.getStyle().set("gap", "0.2rem");
+
+        HorizontalLayout regPhotoStrip = new HorizontalLayout(regPreview, regPhotoControls);
+        regPhotoStrip.setAlignItems(Alignment.CENTER);
+        regPhotoStrip.setWidthFull();
+        regPhotoStrip.getStyle()
+                .set("padding", "0.55rem 0.75rem")
+                .set("margin-bottom", "0.65rem")
+                .set("background", "#f8fafc")
+                .set("border", "1px dashed var(--kop-border)")
+                .set("border-radius", "10px");
+        regPhotoStrip.expand(regPhotoControls);
 
         TextField noHp = new TextField("No. HP");
         noHp.setRequiredIndicatorVisible(true);
@@ -443,7 +531,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         FormLayout form = new FormLayout(noAgt, noUrut, nama, noHp, tglGabung, tempatTinggal, pokok, wajib, dauk, sukarela, cashAcc);
         form.setColspan(nama, 2);
         form.setColspan(tempatTinggal, 2);
-        dialog.add(form, catatan, sumBox);
+        dialog.add(regPhotoStrip, form, catatan, sumBox);
 
         Button cancelBtn = new Button("Batal", e -> dialog.close());
         Button saveBtn = new Button("Simpan & Catat Setoran", VaadinIcon.CHECK.create(), e -> {
@@ -462,6 +550,19 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
                         cashAccountCode(cashAcc.getValue()),
                         catatan.getValue()
                 ), currentActor());
+                if (pendingPhotoBytes[0] != null && pendingPhotoBytes[0].length > 0) {
+                    try {
+                        profilePhotoService.saveMemberPhoto(
+                                res.member().id(),
+                                pendingPhotoName[0],
+                                pendingPhotoType[0],
+                                pendingPhotoBytes[0],
+                                currentActor()
+                        );
+                    } catch (DomainException photoEx) {
+                        showError("Anggota terdaftar, tetapi foto gagal disimpan: " + photoEx.getMessage());
+                    }
+                }
                 dialog.close();
                 showSuccess(res.message());
                 loadList(1, pager.getPageSize());
@@ -503,7 +604,14 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         catatan.setValue(m.catatan() == null ? "" : m.catatan());
         catatan.setWidthFull();
 
-        dialog.add(new VerticalLayout(nama, noHp, tempatTinggal, tglGabung, catatan));
+        ProfileAvatar editAvatar = ProfileAvatar.forMember(m, 48);
+        Button changePhotoBtn = new Button("Ubah / Hapus Foto", VaadinIcon.CAMERA.create(), e -> openPhotoDialog(m));
+        changePhotoBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        HorizontalLayout photoRow = new HorizontalLayout(editAvatar, changePhotoBtn);
+        photoRow.setAlignItems(Alignment.CENTER);
+        photoRow.setPadding(false);
+
+        dialog.add(new VerticalLayout(photoRow, nama, noHp, tempatTinggal, tglGabung, catatan));
 
         Button cancelBtn = new Button("Batal", e -> dialog.close());
         Button saveBtn = new Button("Simpan Perubahan", e -> {
@@ -581,6 +689,21 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         saveBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
         dialog.getFooter().add(cancelBtn, saveBtn);
         dialog.open();
+    }
+
+    private void openPhotoDialog(Member m) {
+        new ProfilePhotoDialog(
+                OwnerType.MEMBER,
+                m.id(),
+                m.nama(),
+                m.avatarUrl(),
+                profilePhotoService,
+                currentActor(),
+                () -> {
+                    loadList(pager.getCurrentPage(), pager.getPageSize());
+                    selectMember(m.id());
+                }
+        ).open();
     }
 
     private void openExitInvoiceDialog(Long memberId) {

@@ -44,6 +44,7 @@ import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.ui.components.LiveReceiptCard;
 import id.kopds.kopkokobow.ui.components.LiveReceiptCard.ReceiptLoanLine;
+import id.kopds.kopkokobow.ui.components.ProfileAvatar;
 import id.kopds.kopkokobow.ui.components.RapelMonthStrip;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
@@ -254,6 +255,8 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         HorizontalLayout mRow = new HorizontalLayout();
         mRow.setWidthFull();
         mRow.setAlignItems(Alignment.CENTER);
+        mRow.getStyle().set("gap", "0.85rem");
+        ProfileAvatar mAvatar = ProfileAvatar.forMember(m, 48);
         Div mInfo = new Div();
         Div mTag = new Div("#" + m.noAnggota().formatted() + (m.noUrut() != null ? " • No. Urut " + m.noUrut() : ""));
         mTag.getStyle().set("font-size", "0.78rem").set("font-weight", "600").set("color", "var(--kop-primary)");
@@ -268,7 +271,7 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
                 statLine("Sisa Pinjaman Aktif: ", m.activeLoanPrincipal().formatRupiah(),
                         m.activeLoanPrincipal().isPositive() ? "var(--kop-warning)" : "var(--kop-success)")
         );
-        mRow.add(mInfo, mStats);
+        mRow.add(mAvatar, mInfo, mStats);
         mRow.expand(mInfo);
         mCard.add(mRow);
         leftPane.add(mCard);

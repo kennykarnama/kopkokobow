@@ -37,9 +37,11 @@ public class JdbcMemberRepository implements MemberRepository {
                    COALESCE(s.simpanan_sukarela, 0) AS sukarela,
                    COALESCE(s.crpjak_dauk, 0) AS crpjak,
                    COALESCE((SELECT SUM(l.sisa_pokok) FROM loans l WHERE l.member_id = m.id AND l.status = 'BERJALAN'), 0) AS active_loan_sum,
-                   COALESCE((SELECT COUNT(*) FROM loans l WHERE l.member_id = m.id AND l.status = 'BERJALAN'), 0) AS active_loan_cnt
+                   COALESCE((SELECT COUNT(*) FROM loans l WHERE l.member_id = m.id AND l.status = 'BERJALAN'), 0) AS active_loan_cnt,
+                   pp.updated_at AS photo_updated_at
             FROM members m
             LEFT JOIN member_savings s ON s.member_id = m.id
+            LEFT JOIN profile_photos pp ON pp.owner_type = 'MEMBER' AND pp.owner_id = m.id
             """;
 
     private final JdbcClient jdbc;
@@ -533,7 +535,8 @@ public class JdbcMemberRepository implements MemberRepository {
                         Money.of(rs.getLong("crpjak"))
                 ),
                 Money.of(rs.getLong("active_loan_sum")),
-                rs.getInt("active_loan_cnt")
+                rs.getInt("active_loan_cnt"),
+                rs.getString("photo_updated_at")
         );
     }
 }

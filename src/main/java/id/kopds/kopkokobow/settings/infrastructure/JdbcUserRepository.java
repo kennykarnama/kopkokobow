@@ -13,6 +13,13 @@ import java.util.Optional;
 @Repository
 public class JdbcUserRepository implements UserRepository {
 
+    private static final String BASE_SELECT = """
+            SELECT u.id, u.username, u.password_hash, u.full_name, u.role, u.title, u.active,
+                   pp.updated_at AS photo_updated_at
+            FROM app_users u
+            LEFT JOIN profile_photos pp ON pp.owner_type = 'USER' AND pp.owner_id = u.id
+            """;
+
     private final JdbcClient jdbc;
 
     public JdbcUserRepository(JdbcClient jdbc) {
@@ -20,40 +27,39 @@ public class JdbcUserRepository implements UserRepository {
     }
 
     @Override
+    public Optional<AppUser> findById(Long id) {
+        return jdbc.sql(BASE_SELECT + " WHERE u.id = :id")
+                .param("id", id)
+                .query(this::mapUser)
+                .optional();
+    }
+
+    @Override
     public Optional<AppUser> findByUsername(String username) {
-        return jdbc.sql("""
-                SELECT id, username, password_hash, full_name, role, title, active
-                FROM app_users WHERE LOWER(username) = LOWER(:username)
-                """)
+        return jdbc.sql(BASE_SELECT + " WHERE LOWER(u.username) = LOWER(:username)")
                 .param("username", username)
-                .query((rs, rowNum) -> new AppUser(
-                        rs.getLong("id"),
-                        rs.getString("username"),
-                        rs.getString("password_hash"),
-                        rs.getString("full_name"),
-                        UserRole.valueOf(rs.getString("role")),
-                        rs.getString("title"),
-                        rs.getInt("active") == 1
-                ))
+                .query(this::mapUser)
                 .optional();
     }
 
     @Override
     public List<AppUser> findAll() {
-        return jdbc.sql("""
-                SELECT id, username, password_hash, full_name, role, title, active
-                FROM app_users ORDER BY id ASC
-                """)
-                .query((rs, rowNum) -> new AppUser(
-                        rs.getLong("id"),
-                        rs.getString("username"),
-                        rs.getString("password_hash"),
-                        rs.getString("full_name"),
-                        UserRole.valueOf(rs.getString("role")),
-                        rs.getString("title"),
-                        rs.getInt("active") == 1
-                ))
+        return jdbc.sql(BASE_SELECT + " ORDER BY u.id ASC")
+                .query(this::mapUser)
                 .list();
+    }
+
+    private AppUser mapUser(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
+        return new AppUser(
+                rs.getLong("id"),
+                rs.getString("username"),
+                rs.getString("password_hash"),
+                rs.getString("full_name"),
+                UserRole.valueOf(rs.getString("role")),
+                rs.getString("title"),
+                rs.getInt("active") == 1,
+                rs.getString("photo_updated_at")
+        );
     }
 
     @Override

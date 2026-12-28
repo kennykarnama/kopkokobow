@@ -44,13 +44,19 @@ import id.kopds.kopkokobow.reporting.infrastructure.CutoverSupplementTemplateWri
 import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.settings.application.DatabaseBackupService;
 import id.kopds.kopkokobow.settings.application.PolicySettingsService;
+import id.kopds.kopkokobow.settings.domain.AppUser;
 import id.kopds.kopkokobow.settings.domain.KoperasiPolicy;
+import id.kopds.kopkokobow.settings.domain.UserRepository;
+import id.kopds.kopkokobow.shared.application.ProfilePhotoService;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
+import id.kopds.kopkokobow.shared.domain.ProfilePhoto.OwnerType;
 import id.kopds.kopkokobow.telemetry.application.TelemetryBundleService;
 import id.kopds.kopkokobow.telemetry.application.TelemetryBundleService.FileStat;
 import id.kopds.kopkokobow.telemetry.application.TelemetryBundleService.TelemetryStatusSummary;
 import id.kopds.kopkokobow.telemetry.infrastructure.DeviceIdentityStore;
+import id.kopds.kopkokobow.ui.components.ProfileAvatar;
+import id.kopds.kopkokobow.ui.components.ProfilePhotoDialog;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.beans.factory.annotation.Value;
@@ -82,6 +88,8 @@ public class PengaturanImportView extends VerticalLayout {
     private final transient ThermalPrinterService thermalPrinterService;
     private final transient TelemetryBundleService telemetryBundleService;
     private final transient DeviceIdentityStore deviceIdentityStore;
+    private final transient UserRepository userRepository;
+    private final transient ProfilePhotoService profilePhotoService;
     private final transient AuthenticationContext authContext;
     private final String defaultExcelDir;
 
@@ -93,6 +101,8 @@ public class PengaturanImportView extends VerticalLayout {
             ThermalPrinterService thermalPrinterService,
             TelemetryBundleService telemetryBundleService,
             DeviceIdentityStore deviceIdentityStore,
+            UserRepository userRepository,
+            ProfilePhotoService profilePhotoService,
             AuthenticationContext authContext,
             @Value("${kopkokobow.default-excel-dir}") String defaultExcelDir
     ) {
@@ -103,6 +113,8 @@ public class PengaturanImportView extends VerticalLayout {
         this.thermalPrinterService = thermalPrinterService;
         this.telemetryBundleService = telemetryBundleService;
         this.deviceIdentityStore = deviceIdentityStore;
+        this.userRepository = userRepository;
+        this.profilePhotoService = profilePhotoService;
         this.authContext = authContext;
         this.defaultExcelDir = defaultExcelDir;
 
@@ -111,31 +123,35 @@ public class PengaturanImportView extends VerticalLayout {
         setPadding(false);
 
         Tab tabAturan = new Tab(VaadinIcon.SLIDERS.create(), new Span("Aturan Koperasi"));
+        Tab tabPengguna = new Tab(VaadinIcon.USERS.create(), new Span("Pengguna"));
         Tab tabPrinter = new Tab(VaadinIcon.PRINT.create(), new Span("Printer Thermal (80mm)"));
         Tab tabImport = new Tab(VaadinIcon.FILE_TABLE.create(), new Span("Import Data Excel 2026"));
         Tab tabBackup = new Tab(VaadinIcon.DATABASE.create(), new Span("Backup Database"));
         Tab tabTelemetry = new Tab(VaadinIcon.CHART_LINE.create(), new Span("Telemetri (OTel)"));
 
-        Tabs tabs = new Tabs(tabAturan, tabPrinter, tabImport, tabBackup, tabTelemetry);
+        Tabs tabs = new Tabs(tabAturan, tabPengguna, tabPrinter, tabImport, tabBackup, tabTelemetry);
         tabs.setWidthFull();
 
         Div content = new Div();
         content.setWidthFull();
 
         Div panelAturan = buildAturanPanel();
+        Div panelPengguna = buildUsersPanel();
         Div panelPrinter = buildPrinterPanel();
         Div panelImport = buildImportPanel();
         Div panelBackup = buildBackupPanel();
         Div panelTelemetry = buildTelemetryPanel();
+        panelPengguna.setVisible(false);
         panelPrinter.setVisible(false);
         panelImport.setVisible(false);
         panelBackup.setVisible(false);
         panelTelemetry.setVisible(false);
 
-        content.add(panelAturan, panelPrinter, panelImport, panelBackup, panelTelemetry);
+        content.add(panelAturan, panelPengguna, panelPrinter, panelImport, panelBackup, panelTelemetry);
 
         tabs.addSelectedChangeListener(e -> {
             panelAturan.setVisible(e.getSelectedTab() == tabAturan);
+            panelPengguna.setVisible(e.getSelectedTab() == tabPengguna);
             panelPrinter.setVisible(e.getSelectedTab() == tabPrinter);
             panelImport.setVisible(e.getSelectedTab() == tabImport);
             panelBackup.setVisible(e.getSelectedTab() == tabBackup);
@@ -976,6 +992,76 @@ public class PengaturanImportView extends VerticalLayout {
         actions.getStyle().set("margin-top", "0.75rem");
 
         card.add(title, info, form, checks, actions);
+        return card;
+    }
+
+    private Div buildUsersPanel() {
+        Div card = new Div();
+        card.addClassName("kop-card");
+        card.setWidthFull();
+
+        H3 title = new H3("Daftar Pengguna & Foto Profil");
+        title.getStyle().set("margin", "0 0 0.35rem 0").set("font-size", "1rem");
+        Paragraph info = new Paragraph("Kelola foto profil setiap akun pengurus / kasir. Jika foto belum diunggah, aplikasi otomatis menampilkan gambar inisial nama.");
+        info.getStyle().set("font-size", "0.84rem").set("color", "var(--kop-muted)").set("margin", "0 0 0.85rem 0");
+
+        Grid<AppUser> grid = new Grid<>();
+        grid.addThemeVariants(GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER, GridVariant.LUMO_COMPACT);
+        grid.setAllRowsVisible(true);
+
+        String actor = authContext.getAuthenticatedUser(UserDetails.class)
+                .map(UserDetails::getUsername).orElse("system");
+
+        grid.addComponentColumn(u -> {
+                    HorizontalLayout cell = new HorizontalLayout(ProfileAvatar.forUser(u, 34), new Span(u.fullName()));
+                    cell.setAlignItems(Alignment.CENTER);
+                    cell.setPadding(false);
+                    cell.setSpacing(false);
+                    cell.getStyle().set("gap", "0.6rem");
+                    return cell;
+                })
+                .setHeader("Nama Lengkap").setFlexGrow(2);
+        grid.addColumn(AppUser::username).setHeader("Username").setWidth("130px").setFlexGrow(0);
+        grid.addColumn(u -> u.role().displayName()).setHeader("Peran").setWidth("150px").setFlexGrow(0);
+        grid.addColumn(AppUser::title).setHeader("Jabatan").setFlexGrow(1);
+        grid.addComponentColumn(u -> {
+                    Span badge = new Span(u.active() ? "Aktif" : "Nonaktif");
+                    badge.addClassName(u.active() ? "kop-badge-ok" : "kop-badge-muted");
+                    return badge;
+                })
+                .setHeader("Status").setWidth("96px").setFlexGrow(0);
+        grid.addComponentColumn(u -> {
+                    Button btn = new Button("Foto Profil", VaadinIcon.CAMERA.create(), e ->
+                            new ProfilePhotoDialog(
+                                    OwnerType.USER,
+                                    u.id(),
+                                    u.fullName(),
+                                    u.avatarUrl(),
+                                    profilePhotoService,
+                                    actor,
+                                    () -> {
+                                        grid.setItems(userRepository.findAll());
+                                        getParent().ifPresent(p -> {
+                                            if (p instanceof MainLayout ml) {
+                                                ml.refreshUserFooter();
+                                            }
+                                        });
+                                        if (u.username().equalsIgnoreCase(actor)) {
+                                            getUI().ifPresent(ui -> ui.getChildren()
+                                                    .filter(MainLayout.class::isInstance)
+                                                    .map(MainLayout.class::cast)
+                                                    .forEach(MainLayout::refreshUserFooter));
+                                        }
+                                    }
+                            ).open()
+                    );
+                    btn.addThemeVariants(ButtonVariant.LUMO_SMALL);
+                    return btn;
+                })
+                .setHeader("Aksi").setWidth("140px").setFlexGrow(0);
+
+        grid.setItems(userRepository.findAll());
+        card.add(title, info, grid);
         return card;
     }
 

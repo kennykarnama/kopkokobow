@@ -34,6 +34,7 @@ import id.kopds.kopkokobow.settings.application.PolicySettingsService;
 import id.kopds.kopkokobow.settings.domain.AppUser;
 import id.kopds.kopkokobow.settings.domain.UserRepository;
 import id.kopds.kopkokobow.settings.domain.UserRole;
+import id.kopds.kopkokobow.shared.application.ProfilePhotoService;
 import id.kopds.kopkokobow.treasury.application.TreasuryService;
 import id.kopds.kopkokobow.ui.anggota.AnggotaView;
 import id.kopds.kopkokobow.ui.components.BundelBulananDialog;
@@ -85,6 +86,7 @@ public class MejaKerjaView extends VerticalLayout {
     private final transient PdfReportWriter pdfWriter;
     private final transient PoiExcelReportWriter excelWriter;
     private final transient UserRepository userRepository;
+    private final transient ProfilePhotoService profilePhotoService;
     private final transient AuthenticationContext authContext;
 
     private final boolean monitorOnly;
@@ -143,6 +145,7 @@ public class MejaKerjaView extends VerticalLayout {
             PdfReportWriter pdfWriter,
             PoiExcelReportWriter excelWriter,
             UserRepository userRepository,
+            ProfilePhotoService profilePhotoService,
             AuthenticationContext authContext
     ) {
         this.summaryService = summaryService;
@@ -163,6 +166,7 @@ public class MejaKerjaView extends VerticalLayout {
         this.pdfWriter = pdfWriter;
         this.excelWriter = excelWriter;
         this.userRepository = userRepository;
+        this.profilePhotoService = profilePhotoService;
         this.authContext = authContext;
 
         UserRole role = currentRole();
@@ -422,7 +426,7 @@ public class MejaKerjaView extends VerticalLayout {
         } else {
             if (anggotaView == null) {
                 anggotaView = new AnggotaView(
-                        membershipService, policyService, pdfWriter, thermalPrinterService, authContext
+                        membershipService, policyService, pdfWriter, thermalPrinterService, profilePhotoService, authContext
                 );
                 anggotaView.enableEmbeddedMode(
                         this::jumpToLoketMember,
