@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.6.0](https://github.com/kennykarnama/kopkokobow/compare/v1.5.1...v1.6.0) (2026-12-29)
+
+### Features
+
+* **reporting:** align LPK, SHU provisions, Neraca Lajur, Nominatif Komparador & data parity ([8d8f156](https://github.com/kennykarnama/kopkokobow/commit/8d8f1560070b0a93b6ffc8b69765a23bb53c5068))
+
 ## [1.5.1](https://github.com/kennykarnama/kopkokobow/compare/v1.5.0...v1.5.1) (2026-12-29)
 
 ### Features
