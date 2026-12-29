@@ -161,14 +161,64 @@ class ExcelMigrationPipelineTest {
         if (!Files.isDirectory(REAL_EXCEL_DIR)) return;
         MigrationDryRunReport report = migrationService.dryRun(REAL_EXCEL_DIR, MigrationMode.FULL_YTD_REPLAY, 2026, 4);
 
-        assertEquals(214, report.memberCount());
+        assertEquals(215, report.memberCount());
         assertEquals(100, report.carryoverLoanCount());
         assertTrue(report.hasBlockingErrors(), "Harus memblokir karena Cutover_Supplement_Template.xlsx belum ada");
+        assertTrue(report.anomalies().stream().anyMatch(a -> a.code().equals("NEW_MEMBER_FROM_KONTROL_ADDED")));
         assertTrue(report.anomalies().stream().anyMatch(a -> a.code().equals("MISSING_CUTOVER_SUPPLEMENT")));
         assertTrue(report.anomalies().stream().anyMatch(a -> a.code().equals("SIMPANAN_SUBTOTAL_DRIFT")));
         assertTrue(report.anomalies().stream().anyMatch(a -> a.code().equals("UTANG_SUBTOTAL_DRIFT")));
         assertTrue(report.anomalies().stream().anyMatch(a -> a.code().equals("FRACTIONAL_CRPJAK_ROUNDED")));
         assertTrue(report.anomalies().stream().anyMatch(a -> a.code().equals("MONTH_HEADER_TYPO_FIXED")));
+    }
+
+    @Test
+    void postMigrationOpeningBalanceAdjustmentPreservesSubledgersAndOctJournals(@TempDir Path tempDir) throws IOException {
+        buildSyntheticFixture(tempDir, 9_499_999L, 8_000_000L);
+        MigrationExecutionResult res = migrationService.executeMigration(
+                tempDir, MigrationMode.FULL_YTD_REPLAY, 2026, 2, true, "bendahara");
+        assertFalse(res.rolledBack());
+
+        // Post an operational journal in March (simulating post-cutover live transactions)
+        accountingService.postJournal(id.kopds.kopkokobow.accounting.domain.JournalEntry.create(
+                "BKM-LIVE-001", LocalDate.of(2026, 3, 10), 2026, "SAVINGS_DEPOSIT",
+                "Setoran sukarela live", "MANUAL", "LIVE-1", "kasir",
+                java.util.List.of(
+                        id.kopds.kopkokobow.accounting.domain.JournalLine.debit("1101", Money.of(250_000), null, "Kas"),
+                        id.kopds.kopkokobow.accounting.domain.JournalLine.credit("2101", Money.of(250_000), null, "Sukarela")
+                )
+        ));
+        long liveBefore = journalRepository.countNonOpeningJournals();
+
+        // Reject tampering with locked subledger account
+        assertThrows(DomainException.class, () ->
+                migrationService.updateOpeningBalances(2026,
+                        java.util.Map.of("1201", Money.of(1)), "Coba ubah piutang", "bendahara"));
+
+        // Reject unbalanced adjustment
+        assertThrows(DomainException.class, () ->
+                migrationService.updateOpeningBalances(2026,
+                        java.util.Map.of("1101", Money.of(6_000_000)), "Tidak seimbang", "bendahara"));
+
+        // Valid balanced adjustment: increase 1101 Kas Tunai +1,000,000 and 3201 Dana Cadangan +1,000,000
+        ExcelMigrationService.OpeningBalanceSnapshot before = migrationService.getOpeningBalanceSnapshot(2026);
+        java.util.Map<String, Money> updates = new java.util.LinkedHashMap<>(before.editableAccounts());
+        updates.put("1101", before.editableAccounts().get("1101").plus(Money.of(1_000_000)));
+        updates.put("2304", Money.of(400_000));
+        updates.put("3201", before.editableAccounts().get("3201").plus(Money.of(600_000)));
+
+        ExcelMigrationService.OpeningBalanceSnapshot after = migrationService.updateOpeningBalances(
+                2026, updates, "Input saldo akhir Neraca 31 Des 2025", "bendahara");
+
+        assertEquals(Money.ZERO, after.selisih());
+        assertEquals(before.lockedSubledgerAccounts(), after.lockedSubledgerAccounts());
+        assertEquals(Money.of(6_000_000), after.editableAccounts().get("1101"));
+        assertEquals(Money.of(400_000), after.editableAccounts().get("2304"));
+        assertEquals(liveBefore, journalRepository.countNonOpeningJournals(), "Jurnal operasional tidak boleh terhapus");
+        assertTrue(accountingService.getNeracaSnapshot(2026).isBalanced());
+        assertTrue(journalRepository.findByVoucherNo("BKM-LIVE-001").isPresent());
+        long audits = jdbc.sql("SELECT COUNT(*) FROM audit_logs WHERE action = 'OPENING_BALANCE_ADJUSTED'").query(Long.class).single();
+        assertEquals(1L, audits);
     }
 
     // ==================== SYNTHETIC FIXTURE BUILDER ====================

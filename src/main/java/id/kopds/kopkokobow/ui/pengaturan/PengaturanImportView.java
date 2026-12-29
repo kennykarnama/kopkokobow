@@ -67,6 +67,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -125,11 +126,12 @@ public class PengaturanImportView extends VerticalLayout {
         Tab tabAturan = new Tab(VaadinIcon.SLIDERS.create(), new Span("Aturan Koperasi"));
         Tab tabPengguna = new Tab(VaadinIcon.USERS.create(), new Span("Pengguna"));
         Tab tabPrinter = new Tab(VaadinIcon.PRINT.create(), new Span("Printer Thermal (80mm)"));
+        Tab tabSaldoAwal = new Tab(VaadinIcon.SCALE.create(), new Span("Saldo Awal (Neraca)"));
         Tab tabImport = new Tab(VaadinIcon.FILE_TABLE.create(), new Span("Import Data Excel 2026"));
         Tab tabBackup = new Tab(VaadinIcon.DATABASE.create(), new Span("Backup Database"));
         Tab tabTelemetry = new Tab(VaadinIcon.CHART_LINE.create(), new Span("Telemetri (OTel)"));
 
-        Tabs tabs = new Tabs(tabAturan, tabPengguna, tabPrinter, tabImport, tabBackup, tabTelemetry);
+        Tabs tabs = new Tabs(tabAturan, tabPengguna, tabPrinter, tabSaldoAwal, tabImport, tabBackup, tabTelemetry);
         tabs.setWidthFull();
 
         Div content = new Div();
@@ -138,21 +140,24 @@ public class PengaturanImportView extends VerticalLayout {
         Div panelAturan = buildAturanPanel();
         Div panelPengguna = buildUsersPanel();
         Div panelPrinter = buildPrinterPanel();
+        Div panelSaldoAwal = buildSaldoAwalPanel();
         Div panelImport = buildImportPanel();
         Div panelBackup = buildBackupPanel();
         Div panelTelemetry = buildTelemetryPanel();
         panelPengguna.setVisible(false);
         panelPrinter.setVisible(false);
+        panelSaldoAwal.setVisible(false);
         panelImport.setVisible(false);
         panelBackup.setVisible(false);
         panelTelemetry.setVisible(false);
 
-        content.add(panelAturan, panelPengguna, panelPrinter, panelImport, panelBackup, panelTelemetry);
+        content.add(panelAturan, panelPengguna, panelPrinter, panelSaldoAwal, panelImport, panelBackup, panelTelemetry);
 
         tabs.addSelectedChangeListener(e -> {
             panelAturan.setVisible(e.getSelectedTab() == tabAturan);
             panelPengguna.setVisible(e.getSelectedTab() == tabPengguna);
             panelPrinter.setVisible(e.getSelectedTab() == tabPrinter);
+            panelSaldoAwal.setVisible(e.getSelectedTab() == tabSaldoAwal);
             panelImport.setVisible(e.getSelectedTab() == tabImport);
             panelBackup.setVisible(e.getSelectedTab() == tabBackup);
             panelTelemetry.setVisible(e.getSelectedTab() == tabTelemetry);
@@ -1063,6 +1068,205 @@ public class PengaturanImportView extends VerticalLayout {
         grid.setItems(userRepository.findAll());
         card.add(title, info, grid);
         return card;
+    }
+
+    private Div buildSaldoAwalPanel() {
+        Div wrapper = new Div();
+        wrapper.setWidthFull();
+
+        Div card = new Div();
+        card.addClassName("kop-card");
+
+        H3 title = new H3("Penyesuaian Saldo Awal Neraca (31 Des Tahun Sebelumnya)");
+        title.getStyle().set("margin", "0 0 0.4rem 0").set("font-size", "1rem");
+
+        IntegerField fyField = new IntegerField("Tahun Buku");
+        fyField.setValue(LocalDate.now().getYear());
+        fyField.setMin(2020);
+        fyField.setMax(2100);
+        fyField.setWidth("120px");
+
+        Div statusBanner = new Div();
+        statusBanner.getStyle().set("margin", "0.5rem 0 0.75rem 0");
+
+        Div lockedBox = new Div();
+        lockedBox.getStyle()
+                .set("background", "#f8fafc")
+                .set("border", "1px solid #e2e8f0")
+                .set("border-radius", "8px")
+                .set("padding", "0.75rem 1rem")
+                .set("margin-bottom", "1rem");
+
+        Map<String, String> editableLabels = new LinkedHashMap<>();
+        editableLabels.put("1101", "1101 — Kas Tunai (Aktiva)");
+        editableLabels.put("1102", "1102 — Bank BRI (Aktiva)");
+        editableLabels.put("2202", "2202 — Cadangan Resiko / CRPPU");
+        editableLabels.put("2103", "2103 — Utang PPh");
+        editableLabels.put("2301", "2301 — Dana Pengurus");
+        editableLabels.put("2302", "2302 — Dana Karyawan");
+        editableLabels.put("2303", "2303 — Dana Pendidikan");
+        editableLabels.put("2304", "2304 — Dana Sosial");
+        editableLabels.put("2305", "2305 — Dana Pemb. Daerah Kerja");
+        editableLabels.put("2306", "2306 — Penyisihan Insentif P & BP");
+        editableLabels.put("3201", "3201 — Dana Cadangan (Penyeimbang Ekuitas)");
+
+        Map<String, NumberField> fieldByCode = new LinkedHashMap<>();
+        FormLayout form = new FormLayout();
+        form.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1), new FormLayout.ResponsiveStep("700px", 2));
+        for (Map.Entry<String, String> entry : editableLabels.entrySet()) {
+            NumberField nf = new NumberField(entry.getValue());
+            nf.setStep(1000);
+            nf.setValue(0.0);
+            if (!"3201".equals(entry.getKey())) nf.setMin(0);
+            fieldByCode.put(entry.getKey(), nf);
+            form.add(nf);
+        }
+
+        Span totalAktivaLbl = new Span("Total Aktiva: Rp 0");
+        Span totalPasivaLbl = new Span("Total Kewajiban & Ekuitas: Rp 0");
+        Span selisihLbl = new Span("Selisih: Rp 0");
+        selisihLbl.getStyle().set("font-weight", "700");
+
+        HorizontalLayout totalsBar = new HorizontalLayout(totalAktivaLbl, totalPasivaLbl, selisihLbl);
+        totalsBar.setSpacing(true);
+        totalsBar.getStyle().set("margin", "0.75rem 0").set("padding", "0.6rem 0.9rem")
+                .set("background", "#f1f5f9").set("border-radius", "6px");
+
+        TextField reasonField = new TextField("Alasan Penyesuaian (wajib)");
+        reasonField.setWidthFull();
+        reasonField.setPlaceholder("Misal: Input saldo akhir Neraca RAT 31 Des 2025 dari buku besar");
+
+        Button btnAutoBalance = new Button("Hitung Otomatis Dana Cadangan (3201)", VaadinIcon.CALC.create());
+        Button btnSave = new Button("Simpan Saldo Awal", VaadinIcon.CHECK.create());
+        btnSave.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+        Button btnReload = new Button("Muat Ulang", VaadinIcon.REFRESH.create());
+
+        boolean canEdit = authContext.getAuthenticatedUser(UserDetails.class)
+                .map(u -> u.getAuthorities().stream().anyMatch(a ->
+                        a.getAuthority().equals("ROLE_BENDAHARA") || a.getAuthority().equals("ROLE_KETUA")))
+                .orElse(false);
+        btnSave.setEnabled(canEdit);
+        btnAutoBalance.setEnabled(canEdit);
+
+        final ExcelMigrationService.OpeningBalanceSnapshot[] currentSnap = {null};
+
+        Runnable recalcTotals = () -> {
+            ExcelMigrationService.OpeningBalanceSnapshot snap = currentSnap[0];
+            if (snap == null) return;
+            long piutang = snap.lockedSubledgerAccounts().getOrDefault("1201", Money.ZERO).rupiah();
+            long aktiva = piutang + Math.round(nz(fieldByCode.get("1101"))) + Math.round(nz(fieldByCode.get("1102")));
+            long pasiva = snap.lockedSubledgerAccounts().getOrDefault("3101", Money.ZERO).rupiah()
+                    + snap.lockedSubledgerAccounts().getOrDefault("3102", Money.ZERO).rupiah()
+                    + snap.lockedSubledgerAccounts().getOrDefault("3103", Money.ZERO).rupiah()
+                    + snap.lockedSubledgerAccounts().getOrDefault("2101", Money.ZERO).rupiah()
+                    + snap.lockedSubledgerAccounts().getOrDefault("2201", Money.ZERO).rupiah()
+                    + snap.lockedSubledgerAccounts().getOrDefault("2102", Money.ZERO).rupiah();
+            for (String code : List.of("2202", "2103", "2301", "2302", "2303", "2304", "2305", "2306", "3201")) {
+                pasiva += Math.round(nz(fieldByCode.get(code)));
+            }
+            long selisih = aktiva - pasiva;
+            totalAktivaLbl.setText("Total Aktiva: " + Money.of(aktiva).formatRupiah());
+            totalPasivaLbl.setText("Total Kewajiban & Ekuitas: " + Money.of(pasiva).formatRupiah());
+            selisihLbl.setText("Selisih: " + Money.of(selisih).formatRupiah());
+            selisihLbl.getStyle().set("color", selisih == 0L ? "#15803d" : "#b91c1c");
+        };
+
+        for (NumberField nf : fieldByCode.values()) {
+            nf.addValueChangeListener(ev -> recalcTotals.run());
+        }
+
+        Runnable loadSnapshot = () -> {
+            int fy = fyField.getValue() == null ? LocalDate.now().getYear() : fyField.getValue();
+            ExcelMigrationService.OpeningBalanceSnapshot snap = migrationService.getOpeningBalanceSnapshot(fy);
+            currentSnap[0] = snap;
+
+            statusBanner.removeAll();
+            if (snap.provisional()) {
+                Paragraph warn = new Paragraph("Saldo Awal " + snap.voucherNo() + " masih bersifat SEMENTARA (Provisional). "
+                        + "Silakan masukkan saldo Kas Tunai, Bank BRI, CRPPU, Dana-dana, dan Dana Cadangan sesuai Neraca 31 Des " + (fy - 1) + ". "
+                        + "Transaksi operasional tahun " + fy + " tidak akan terganggu.");
+                warn.getStyle().set("background", "#fef3c7").set("color", "#92400e")
+                        .set("padding", "0.6rem 0.9rem").set("border-radius", "6px").set("margin", "0");
+                statusBanner.add(warn);
+            } else {
+                Paragraph ok = new Paragraph("Saldo Awal " + snap.voucherNo() + " tersimpan & seimbang.");
+                ok.getStyle().set("background", "#dcfce7").set("color", "#166534")
+                        .set("padding", "0.5rem 0.9rem").set("border-radius", "6px").set("margin", "0");
+                statusBanner.add(ok);
+            }
+
+            lockedBox.removeAll();
+            H4 lh = new H4("Akun Sub-Ledger Terkunci (Tidak Diubah Manual)");
+            lh.getStyle().set("margin", "0 0 0.4rem 0").set("font-size", "0.85rem");
+            lockedBox.add(lh);
+            lockedBox.add(summaryRow("1201 — Piutang SP Anggota", snap.lockedSubledgerAccounts().getOrDefault("1201", Money.ZERO).formatRupiah()));
+            lockedBox.add(summaryRow("3101 — Simpanan Pokok", snap.lockedSubledgerAccounts().getOrDefault("3101", Money.ZERO).formatRupiah()));
+            lockedBox.add(summaryRow("3102 — Simpanan Wajib", snap.lockedSubledgerAccounts().getOrDefault("3102", Money.ZERO).formatRupiah()));
+            lockedBox.add(summaryRow("3103 — SWK", snap.lockedSubledgerAccounts().getOrDefault("3103", Money.ZERO).formatRupiah()));
+            lockedBox.add(summaryRow("2101 — Simpanan Sukarela", snap.lockedSubledgerAccounts().getOrDefault("2101", Money.ZERO).formatRupiah()));
+            lockedBox.add(summaryRow("2201 — CRPJAK / APJAK", snap.lockedSubledgerAccounts().getOrDefault("2201", Money.ZERO).formatRupiah()));
+            lockedBox.add(summaryRow("2102 — Hutang Komparador (Pihak III)", snap.lockedSubledgerAccounts().getOrDefault("2102", Money.ZERO).formatRupiah()));
+
+            for (Map.Entry<String, NumberField> entry : fieldByCode.entrySet()) {
+                entry.getValue().setValue((double) snap.editableAccounts().getOrDefault(entry.getKey(), Money.ZERO).rupiah());
+            }
+            recalcTotals.run();
+        };
+
+        btnAutoBalance.addClickListener(e -> {
+            ExcelMigrationService.OpeningBalanceSnapshot snap = currentSnap[0];
+            if (snap == null) return;
+            long piutang = snap.lockedSubledgerAccounts().getOrDefault("1201", Money.ZERO).rupiah();
+            long aktiva = piutang + Math.round(nz(fieldByCode.get("1101"))) + Math.round(nz(fieldByCode.get("1102")));
+            long otherPasiva = snap.lockedSubledgerAccounts().getOrDefault("3101", Money.ZERO).rupiah()
+                    + snap.lockedSubledgerAccounts().getOrDefault("3102", Money.ZERO).rupiah()
+                    + snap.lockedSubledgerAccounts().getOrDefault("3103", Money.ZERO).rupiah()
+                    + snap.lockedSubledgerAccounts().getOrDefault("2101", Money.ZERO).rupiah()
+                    + snap.lockedSubledgerAccounts().getOrDefault("2201", Money.ZERO).rupiah()
+                    + snap.lockedSubledgerAccounts().getOrDefault("2102", Money.ZERO).rupiah();
+            for (String code : List.of("2202", "2103", "2301", "2302", "2303", "2304", "2305", "2306")) {
+                otherPasiva += Math.round(nz(fieldByCode.get(code)));
+            }
+            fieldByCode.get("3201").setValue((double) (aktiva - otherPasiva));
+            recalcTotals.run();
+        });
+
+        btnReload.addClickListener(e -> loadSnapshot.run());
+        fyField.addValueChangeListener(e -> loadSnapshot.run());
+
+        btnSave.addClickListener(e -> {
+            try {
+                int fy = fyField.getValue() == null ? LocalDate.now().getYear() : fyField.getValue();
+                Map<String, Money> updates = new LinkedHashMap<>();
+                for (Map.Entry<String, NumberField> entry : fieldByCode.entrySet()) {
+                    updates.put(entry.getKey(), Money.of(Math.round(nz(entry.getValue()))));
+                }
+                String actor = authContext.getAuthenticatedUser(UserDetails.class)
+                        .map(UserDetails::getUsername).orElse("bendahara");
+                migrationService.updateOpeningBalances(fy, updates, reasonField.getValue(), actor);
+                reasonField.clear();
+                loadSnapshot.run();
+                Notification.show("Saldo Awal " + fy + " berhasil diperbarui & audit log tercatat.",
+                        4000, Notification.Position.TOP_CENTER)
+                        .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+            } catch (DomainException ex) {
+                Notification.show(ex.getMessage(), 5000, Notification.Position.TOP_CENTER)
+                        .addThemeVariants(NotificationVariant.LUMO_ERROR);
+            }
+        });
+
+        loadSnapshot.run();
+
+        HorizontalLayout actions = new HorizontalLayout(btnAutoBalance, btnSave, btnReload);
+        actions.setSpacing(true);
+        card.add(title, fyField, statusBanner, lockedBox, form, totalsBar, reasonField, actions);
+        if (!canEdit) {
+            Paragraph roleHint = new Paragraph("Hanya Bendahara atau Ketua yang dapat menyimpan perubahan Saldo Awal.");
+            roleHint.getStyle().set("font-size", "0.8rem").set("color", "#64748b");
+            card.add(roleHint);
+        }
+        wrapper.add(card);
+        return wrapper;
     }
 
     private Div summaryRow(String label, String value) {
