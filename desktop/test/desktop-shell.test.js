@@ -175,7 +175,30 @@ test('updater parses latest.yml / latest-mac.yml and compares SemVer accurately'
   const manifest = parseLatestYml(macYaml);
   assert.equal(manifest.version, '1.2.0');
   assert.equal(manifest.releaseNotes, 'Perbaikan laporan dan performa');
-  assert.equal(selectPreferredAssetPath(manifest, 'darwin'), 'Koperasi-DHS-1.2.0-arm64.dmg');
+  assert.equal(selectPreferredAssetPath(manifest, 'darwin', 'arm64'), 'Koperasi-DHS-1.2.0-arm64.dmg');
+
+  const dualArchMacYaml = [
+    'version: 1.5.0',
+    'files:',
+    '  - url: Koperasi DHS-1.5.0-arm64-mac.zip',
+    '    sha512: aaa==',
+    '    size: 123',
+    '  - url: Koperasi DHS-1.5.0-arm64.dmg',
+    '    sha512: bbb==',
+    '    size: 456',
+    '  - url: Koperasi DHS-1.5.0-x64-mac.zip',
+    '    sha512: ccc==',
+    '    size: 789',
+    '  - url: Koperasi DHS-1.5.0-x64.dmg',
+    '    sha512: ddd==',
+    '    size: 1011',
+    'path: Koperasi DHS-1.5.0-x64-mac.zip',
+    'sha512: ccc==',
+    'releaseDate: 2026-12-29T13:45:00.000Z',
+  ].join('\n');
+  const dualManifest = parseLatestYml(dualArchMacYaml);
+  assert.equal(selectPreferredAssetPath(dualManifest, 'darwin', 'arm64'), 'Koperasi DHS-1.5.0-arm64.dmg');
+  assert.equal(selectPreferredAssetPath(dualManifest, 'darwin', 'x64'), 'Koperasi DHS-1.5.0-x64.dmg');
   assert.equal(isNewerVersion('1.2.0', '1.0.0'), true);
   assert.equal(isNewerVersion('1.0.0', '1.0.0'), false);
   assert.equal(isNewerVersion('0.9.9', '1.0.0'), false);

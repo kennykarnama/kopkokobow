@@ -77,12 +77,23 @@ function isNewerVersion(remoteVersion, currentVersion) {
   return semver.gt(remote, current);
 }
 
-function selectPreferredAssetPath(manifest, platform = process.platform) {
+function selectPreferredAssetPath(manifest, platform = process.platform, arch = process.arch) {
   if (!manifest || typeof manifest !== 'object') return '';
   const files = Array.isArray(manifest.files) ? manifest.files : [];
   if (platform === 'darwin') {
-    const dmg = files.find((f) => f.url && f.url.toLowerCase().endsWith('.dmg'));
-    if (dmg) return dmg.url;
+    const dmgs = files.filter((f) => f.url && f.url.toLowerCase().endsWith('.dmg'));
+    if (dmgs.length > 0) {
+      if (arch === 'arm64') {
+        const armDmg = dmgs.find((f) => f.url.toLowerCase().includes('-arm64'));
+        if (armDmg) return armDmg.url;
+      } else if (arch === 'x64') {
+        const x64Dmg = dmgs.find((f) => f.url.toLowerCase().includes('-x64'));
+        if (x64Dmg) return x64Dmg.url;
+        const nonArmDmg = dmgs.find((f) => !f.url.toLowerCase().includes('-arm64'));
+        if (nonArmDmg) return nonArmDmg.url;
+      }
+      return dmgs[0].url;
+    }
   }
   if (platform === 'win32') {
     const exe = files.find((f) => f.url && f.url.toLowerCase().endsWith('.exe'));
@@ -154,6 +165,7 @@ class UpdateManager {
     this.appVersion = options.appVersion || '0.0.0';
     this.isPackaged = Boolean(options.isPackaged);
     this.platform = options.platform || process.platform;
+    this.arch = options.arch || process.arch;
     this.env = options.env || process.env;
     this.updateUrl = options.updateUrl || resolveUpdateBaseUrl(this.env);
     this.onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : () => {};
@@ -297,7 +309,7 @@ class UpdateManager {
       const manifest = parseLatestYml(yamlText);
 
       if (isNewerVersion(manifest.version, this.appVersion)) {
-        const assetPath = selectPreferredAssetPath(manifest, this.platform);
+        const assetPath = selectPreferredAssetPath(manifest, this.platform, this.arch);
         const downloadUrl = buildDownloadUrl(this.updateUrl, assetPath);
         this._setState({
           status: 'available',

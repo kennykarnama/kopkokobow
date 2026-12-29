@@ -35,6 +35,8 @@ BINARY_FILES+=(
   "${DIST_DIR}/Koperasi DHS ${APP_VERSION}.exe"
   "${DIST_DIR}/Koperasi DHS-${APP_VERSION}-"*.dmg
   "${DIST_DIR}/Koperasi DHS-${APP_VERSION}-"*.dmg.blockmap
+  "${DIST_DIR}/Koperasi DHS-${APP_VERSION}-mac.zip"
+  "${DIST_DIR}/Koperasi DHS-${APP_VERSION}-mac.zip.blockmap"
   "${DIST_DIR}/Koperasi DHS-${APP_VERSION}-"*-mac.zip
   "${DIST_DIR}/Koperasi DHS-${APP_VERSION}-"*-mac.zip.blockmap
 )

@@ -43,3 +43,6 @@ mac:
   target:
     - dmg
     - zip
+
+dmg:
+  artifactName: "${productName}-${version}-${arch}.${ext}"

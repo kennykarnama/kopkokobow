@@ -11,6 +11,8 @@
     "stage:jar": "node -e \"const fs=require('fs'),p=require('path');const src=p.resolve('..','target','kopkokobow-0.1.0-SNAPSHOT.jar');const dst=p.resolve('resources','backend','kopkokobow.jar');if(!fs.existsSync(src)){console.error('JAR not found:',src);process.exit(1);}fs.mkdirSync(p.dirname(dst),{recursive:true});fs.copyFileSync(src,dst);console.log('Staged:',dst);\"",
     "dist:win": "electron-builder --config electron-builder.yml --win nsis portable --x64 --publish never",
     "dist:mac": "electron-builder --config electron-builder.yml --mac dmg zip --publish never",
+    "dist:mac:arm64": "electron-builder --config electron-builder.yml --mac dmg zip --arm64 --publish never",
+    "dist:mac:x64": "electron-builder --config electron-builder.yml --mac dmg zip --x64 --publish never",
     "release": "release-it --config .release-it.json",
     "release:dry": "release-it --config .release-it.json --dry-run",
     "publish:gcs": "../scripts/publish-electron-gcs.sh"
