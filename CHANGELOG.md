@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.4.3](https://github.com/kennykarnama/kopkokobow/compare/v1.4.2...v1.4.3) (2026-12-29)
+
+### Bug Fixes
+
+* **receipt:** format loan tenor as bulan instead of x ([a12d7f4](https://github.com/kennykarnama/kopkokobow/commit/a12d7f4e905dafd34462d2a6cb2d38e1e7746e31))
+
 ## [1.4.2](https://github.com/kennykarnama/kopkokobow/compare/v1.4.1...v1.4.2) (2026-12-29)
 
 ### Bug Fixes
