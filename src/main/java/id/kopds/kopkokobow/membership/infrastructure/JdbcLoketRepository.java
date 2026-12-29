@@ -223,7 +223,7 @@ public class JdbcLoketRepository implements LoketRepository {
                 FROM journals j
                 JOIN journal_lines jl ON jl.journal_id = j.id
                 JOIN members m ON m.id = jl.member_id
-                WHERE j.journal_type = 'LOKET_COLLECTION'
+                WHERE j.journal_type IN ('LOKET_COLLECTION', 'LOAN_PAYMENT')
                   AND j.fiscal_year = :fy
                   AND jl.member_id = :mid
                 ORDER BY j.entry_date DESC, j.id DESC

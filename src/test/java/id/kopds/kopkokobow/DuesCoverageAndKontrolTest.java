@@ -5,6 +5,7 @@ import id.kopds.kopkokobow.accounting.domain.AccountCode;
 import id.kopds.kopkokobow.accounting.domain.JournalEntry;
 import id.kopds.kopkokobow.accounting.domain.JournalLine;
 import id.kopds.kopkokobow.membership.domain.LoketReceiptSummary;
+import id.kopds.kopkokobow.membership.domain.LoketRepository;
 import id.kopds.kopkokobow.reporting.application.ExcelMigrationService;
 import id.kopds.kopkokobow.reporting.application.ExcelMigrationService.DuesRepairSummary;
 import id.kopds.kopkokobow.reporting.application.ReportingQueryService;
@@ -44,6 +45,9 @@ class DuesCoverageAndKontrolTest {
 
     @Autowired
     private AccountingService accountingService;
+
+    @Autowired
+    private LoketRepository loketRepository;
 
     @Autowired
     private JdbcClient jdbc;
@@ -300,6 +304,32 @@ class DuesCoverageAndKontrolTest {
 
         assertEquals("31-07-2026", MonthRangeFormatter.formatShortDate("2026-07-31"));
         assertEquals("", MonthRangeFormatter.formatShortDate(null));
+    }
+
+    @Test
+    void loketRecentReceiptsIncludesMigratedLoanPayments() {
+        long mId = insertMember(9044, "DEWA GEDE ANOM TEST", "2025-12-31");
+        postDuesJournal("BKM-IUR-T-044", LocalDate.of(2026, 3, 31), mId, 180_000, 180_000);
+
+        accountingService.postJournal(JournalEntry.create(
+                "BKM-ANG-T-044", LocalDate.of(2026, 4, 30), 2026, "LOAN_PAYMENT",
+                "Angsuran PK-26-044-011", "LOAN_TEST", "PK-26-044-011", "test",
+                List.of(
+                        JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(1_950_000), mId, "Kas"),
+                        JournalLine.credit(AccountCode.PIUTANG_SP.code(), Money.of(1_500_000), mId, "Pokok"),
+                        JournalLine.credit(AccountCode.PENDAPATAN_BUNGA_SP.code(), Money.of(450_000), mId, "Bunga")
+                )
+        ));
+
+        List<LoketReceiptSummary> recent = loketRepository.findRecentReceipts(mId, 2026, 30);
+        assertEquals(2, recent.size());
+        LoketReceiptSummary loanPay = recent.stream()
+                .filter(r -> "BKM-ANG-T-044".equals(r.voucherNo()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(Money.of(1_500_000), loanPay.totalPokokPinjaman());
+        assertEquals(Money.of(450_000), loanPay.totalBungaPinjaman());
+        assertEquals(Money.of(1_950_000), loanPay.grandTotal());
     }
 
     private long insertMember(int noAnggota, String nama, String tglGabung) {
