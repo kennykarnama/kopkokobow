@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.4.0](https://github.com/kennykarnama/kopkokobow/compare/v1.3.0...v1.4.0) (2026-12-29)
+
+### Features
+
+* **ui:** show paid/unpaid month breakdown and expandable 12-month details in Kontrol & Loket ([0dccc67](https://github.com/kennykarnama/kopkokobow/commit/0dccc67fe8d1ef67a79d7dd8a660436bf16b91a6))
+
 ## [1.3.0](https://github.com/kennykarnama/kopkokobow/compare/v1.2.0...v1.3.0) (2026-12-29)
 
 ### Features
