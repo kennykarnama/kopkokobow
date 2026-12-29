@@ -3,6 +3,16 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.5.1](https://github.com/kennykarnama/kopkokobow/compare/v1.5.0...v1.5.1) (2026-12-29)
+
+### Features
+
+* **desktop:** add macOS Intel x64 build support and arch-aware updater ([32a2075](https://github.com/kennykarnama/kopkokobow/commit/32a20755b7fe72751e94d679e41be6dcf39992e6))
+
+### Bug Fixes
+
+* **desktop:** pin Electron 43.10.1 for macOS 12 Monterey compatibility ([c881a4e](https://github.com/kennykarnama/kopkokobow/commit/c881a4edd39aecffe2ef078d956ad52c14bd25ba))
+
 ## [1.5.0](https://github.com/kennykarnama/kopkokobow/compare/v1.4.3...v1.5.0) (2026-12-29)
 
 ### Features
