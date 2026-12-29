@@ -47,12 +47,12 @@ public class ShuRatService {
         Money shuBefore = accountingService.getPhuSnapshot(fiscalYear).shuBersih();
 
         Long rawRevBase = jdbc.sql("""
-                SELECT COALESCE(SUM(jl.credit), 0)
+                SELECT COALESCE(SUM(jl.credit - jl.debit), 0)
                 FROM journal_lines jl
                 JOIN journals j ON j.id = jl.journal_id
                 WHERE j.fiscal_year = :fy
                   AND j.status = 'POSTED'
-                  AND j.journal_type <> 'OPENING_BALANCE'
+                  AND j.journal_type NOT IN ('OPENING_BALANCE', 'REVERSAL')
                   AND jl.account_code IN ('4101', '4102', '4103', '4104')
                 """)
                 .param("fy", fiscalYear).query(Long.class).single();
@@ -62,7 +62,7 @@ public class ShuRatService {
                 JOIN journals j ON j.id = jl.journal_id
                 WHERE j.fiscal_year = :fy
                   AND j.status = 'POSTED'
-                  AND j.journal_type <> 'OPENING_BALANCE'
+                  AND j.journal_type NOT IN ('OPENING_BALANCE', 'REVERSAL')
                   AND jl.account_code = '1101'
                 """)
                 .param("fy", fiscalYear).query(Long.class).single();
@@ -179,7 +179,8 @@ public class ShuRatService {
                 SELECT l.member_id, COALESCE(SUM(lp.bayar_bunga), 0) AS sum_bunga
                 FROM loan_payments lp
                 JOIN loans l ON l.id = lp.loan_id
-                WHERE lp.fiscal_year = :fy AND lp.status = 'POSTED'
+                JOIN members m ON m.id = l.member_id
+                WHERE lp.fiscal_year = :fy AND lp.status = 'POSTED' AND m.status = 'AKTIF'
                 GROUP BY l.member_id
                 """)
                 .param("fy", fiscalYear)
@@ -195,8 +196,11 @@ public class ShuRatService {
             // Fallback to remaining loan principal if no YTD interest payments recorded yet
             Map<Long, Long> loanBasis = new HashMap<>();
             jdbc.sql("""
-                    SELECT member_id, COALESCE(SUM(sisa_pokok), 0) AS sum_sisa
-                    FROM loans WHERE status = 'BERJALAN' GROUP BY member_id
+                    SELECT l.member_id, COALESCE(SUM(l.sisa_pokok), 0) AS sum_sisa
+                    FROM loans l
+                    JOIN members m ON m.id = l.member_id
+                    WHERE l.status = 'BERJALAN' AND m.status = 'AKTIF'
+                    GROUP BY l.member_id
                     """)
                     .query((rs, rowNum) -> {
                         loanBasis.put(rs.getLong("member_id"), Math.max(0L, rs.getLong("sum_sisa")));
@@ -211,9 +215,12 @@ public class ShuRatService {
 
         long[] jmShares = allocateProportional(jasaModalAmt, activeMembers.stream().mapToLong(BasisRow::modalBasis).toArray(), totalModalBasis);
         long[] jaRawBasis = new long[activeMembers.size()];
+        long activeJasaBasisSum = 0L;
         for (int i = 0; i < activeMembers.size(); i++) {
             jaRawBasis[i] = jasaBasisByMember.getOrDefault(activeMembers.get(i).memberId(), 0L);
+            activeJasaBasisSum += jaRawBasis[i];
         }
+        totalInterestBasis = activeJasaBasisSum;
         long[] jaShares = allocateProportional(jasaAnggotaAmt, jaRawBasis, totalInterestBasis);
 
         // If no eligible Jasa Anggota basis at all, roll Jasa Anggota pool into Dana Cadangan

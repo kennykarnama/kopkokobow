@@ -678,6 +678,139 @@ class ReportingAndShuRatTest {
         assertTrue(balNext.getOrDefault(AccountCode.PENYISIHAN_INSENTIF.code(), Money.ZERO).rupiah() >= 60_000L);
     }
 
+    @Test
+    void voidedJournalsAndResignedMemberShuAndSettledKomparadorCoreLogic() {
+        int fy = 2026;
+        LocalDate d = LocalDate.of(fy, 6, 15);
+
+        // Register 2 active members + 1 resigned member
+        var nosA = membershipService.getNextNumbers();
+        var mA = membershipService.registerMember(new RegisterMemberCmd(
+                nosA.nextNoAnggota(), nosA.nextNoUrut(), "SHU AKTIF A", "081400000001", "Sumbawa", d,
+                Money.of(100_000), Money.of(100_000), Money.ZERO, Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), "A"
+        ), "bendahara").member();
+        var nosB = membershipService.getNextNumbers();
+        var mB = membershipService.registerMember(new RegisterMemberCmd(
+                nosB.nextNoAnggota(), nosB.nextNoUrut(), "SHU AKTIF B", "081400000002", "Sumbawa", d,
+                Money.of(100_000), Money.of(100_000), Money.ZERO, Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), "B"
+        ), "bendahara").member();
+        var nosC = membershipService.getNextNumbers();
+        var mResigned = membershipService.registerMember(new RegisterMemberCmd(
+                nosC.nextNoAnggota(), nosC.nextNoUrut(), "SHU KELUAR C", "081400000003", "Sumbawa", d,
+                Money.ZERO, Money.ZERO, Money.ZERO, Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), "C"
+        ), "bendahara").member();
+        jdbc.sql("UPDATE members SET status = 'KELUAR', tgl_keluar = '2026-08-31' WHERE id = :id")
+                .param("id", mResigned.id()).update();
+
+        // 1. Voided journals: post & void revenue + DUES_DRIFT_ADJ, verify LPK, Neraca Lajur, Drift, Provisions
+        var baseProv = shuRatService.previewYearEndProvisions(fy);
+        var revToVoid = accountingService.postJournal(JournalEntry.create(
+                "BKM-VOID-REV-" + System.nanoTime() % 10000, d, fy, "LOKET_COLLECTION",
+                "Pendapatan bunga akan di-void", "TEST", "VOID-REV", "bendahara",
+                List.of(
+                        JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(10_000_000), mA.id(), "Kas"),
+                        JournalLine.credit(AccountCode.PENDAPATAN_BUNGA_SP.code(), Money.of(10_000_000), mA.id(), "Bunga")
+                )
+        ));
+        var driftToVoid = accountingService.postJournal(JournalEntry.create(
+                "BKM-VOID-DRIFT-" + System.nanoTime() % 10000, d, fy, "LOKET_COLLECTION",
+                "Drift akan di-void", "DUES_DRIFT_ADJ", "2026-6", "bendahara",
+                List.of(
+                        JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(500_000), null, "Kas"),
+                        JournalLine.credit(AccountCode.SIMPANAN_WAJIB.code(), Money.of(250_000), null, "Wajib"),
+                        JournalLine.credit(AccountCode.CADANGAN_CRPJAK_DAUK.code(), Money.of(250_000), null, "CRPJAK")
+                )
+        ));
+        accountingService.voidJournal(revToVoid.id(), d, "Salah input", "bendahara");
+        accountingService.voidJournal(driftToVoid.id(), d, "Koreksi drift", "bendahara");
+
+        // Post active revenue (5,000,000) and a debit revenue correction (-1,000,000) => net +4,000,000
+        accountingService.postJournal(JournalEntry.create(
+                "BKM-NET-REV-" + System.nanoTime() % 10000, d, fy, "LOKET_COLLECTION",
+                "Pendapatan aktif", "TEST", "NET-REV", "bendahara",
+                List.of(
+                        JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(5_000_000), mA.id(), "Kas"),
+                        JournalLine.credit(AccountCode.PENDAPATAN_BUNGA_SP.code(), Money.of(5_000_000), mA.id(), "Bunga")
+                )
+        ));
+        accountingService.postJournal(JournalEntry.create(
+                "ADJ-REV-DR-" + System.nanoTime() % 10000, d, fy, "ADJUSTMENT",
+                "Koreksi debit pendapatan", "TEST", "REV-DR", "bendahara",
+                List.of(
+                        JournalLine.debit(AccountCode.PENDAPATAN_BUNGA_SP.code(), Money.of(1_000_000), null, "Koreksi"),
+                        JournalLine.credit(AccountCode.KAS_TUNAI.code(), Money.of(1_000_000), null, "Refund")
+                )
+        ));
+
+        var neraca = accountingService.getNeracaSnapshot(fy);
+        var phu = accountingService.getPhuSnapshot(fy);
+        var lpk = reportingService.getLaporanPosisiKeuangan(fy);
+        assertTrue(lpk.balanced(), "LPK must stay balanced after voiding journals");
+        assertEquals(neraca.totalAktiva(), lpk.totalAktiva());
+        assertEquals(neraca.totalPasiva(), lpk.totalPasiva());
+
+        var nl = reportingService.getNeracaLajur(fy);
+        assertTrue(nl.isAllBalanced(), "Neraca Lajur must stay balanced after voiding journals");
+        assertEquals(phu.shuBersih(), nl.shuBersih());
+
+        var driftAfterVoid = reportingService.getUnallocatedDuesDrift(fy);
+        assertFalse(driftAfterVoid.hasDrift(), "Voided DUES_DRIFT_ADJ must clear drift to Rp 0");
+        assertEquals(Money.ZERO, driftAfterVoid.wajibDrift());
+        assertEquals(Money.ZERO, driftAfterVoid.crpjakDrift());
+
+        var provAfter = shuRatService.previewYearEndProvisions(fy);
+        assertEquals(baseProv.defaultPphBase().plus(Money.of(4_000_000)), provAfter.defaultPphBase(),
+                "PPh Final base must exclude voided revenue and reflect net revenue debit adjustment");
+        assertEquals(baseProv.defaultInsentifBase().plus(Money.of(5_000_000)), provAfter.defaultInsentifBase(),
+                "Insentif PP base must exclude voided cash-in journals");
+
+        // 2. Resigned member loan interest MUST NOT leak into the last active member's Jasa Anggota SHU share
+        jdbc.sql("INSERT INTO loans (no_pk, member_id, loan_type, origin_category, pokok_awal, tgl_realisasi, tenor_bulan, sisa_pokok, status) "
+                + "VALUES ('PK-SHU-A', :mid, 'REGULER', 'NEW_2026', 10000000, '2026-01-10', 10, 5000000, 'BERJALAN')")
+                .param("mid", mA.id()).update();
+        jdbc.sql("INSERT INTO loans (no_pk, member_id, loan_type, origin_category, pokok_awal, tgl_realisasi, tenor_bulan, sisa_pokok, status) "
+                + "VALUES ('PK-SHU-B', :mid, 'REGULER', 'NEW_2026', 10000000, '2026-01-10', 10, 5000000, 'BERJALAN')")
+                .param("mid", mB.id()).update();
+        jdbc.sql("INSERT INTO loans (no_pk, member_id, loan_type, origin_category, pokok_awal, tgl_realisasi, tenor_bulan, sisa_pokok, status) "
+                + "VALUES ('PK-SHU-C', :mid, 'REGULER', 'NEW_2026', 80000000, '2026-01-10', 10, 0, 'LUNAS')")
+                .param("mid", mResigned.id()).update();
+
+        long lidA = jdbc.sql("SELECT id FROM loans WHERE no_pk = 'PK-SHU-A'").query(Long.class).single();
+        long lidB = jdbc.sql("SELECT id FROM loans WHERE no_pk = 'PK-SHU-B'").query(Long.class).single();
+        long lidC = jdbc.sql("SELECT id FROM loans WHERE no_pk = 'PK-SHU-C'").query(Long.class).single();
+        jdbc.sql("INSERT INTO loan_payments (loan_id, tgl_bayar, fiscal_year, period_month, bayar_pokok, bayar_bunga, atb_tercatat, sisa_setelah, status) "
+                + "VALUES (:lid, '2026-06-15', :fy, 6, 1000000, 1000000, 1000000, 4000000, 'POSTED')")
+                .param("lid", lidA).param("fy", fy).update();
+        jdbc.sql("INSERT INTO loan_payments (loan_id, tgl_bayar, fiscal_year, period_month, bayar_pokok, bayar_bunga, atb_tercatat, sisa_setelah, status) "
+                + "VALUES (:lid, '2026-06-15', :fy, 6, 1000000, 1000000, 1000000, 4000000, 'POSTED')")
+                .param("lid", lidB).param("fy", fy).update();
+        jdbc.sql("INSERT INTO loan_payments (loan_id, tgl_bayar, fiscal_year, period_month, bayar_pokok, bayar_bunga, atb_tercatat, sisa_setelah, status) "
+                + "VALUES (:lid, '2026-06-15', :fy, 6, 80000000, 8000000, 80000000, 0, 'POSTED')")
+                .param("lid", lidC).param("fy", fy).update();
+
+        var shuPlan = shuRatService.simulateShu(fy);
+        var shareA = shuPlan.memberShares().stream().filter(s -> s.memberId().equals(mA.id())).findFirst().orElseThrow();
+        var shareB = shuPlan.memberShares().stream().filter(s -> s.memberId().equals(mB.id())).findFirst().orElseThrow();
+        assertTrue(Math.abs(shareA.jasaAnggota().rupiah() - shareB.jasaAnggota().rupiah()) <= 1L,
+                "Equal active borrowers must get equal Jasa Anggota shares, got A=" + shareA.jasaAnggota() + " B=" + shareB.jasaAnggota());
+        long sumJa = shuPlan.memberShares().stream().mapToLong(s -> s.jasaAnggota().rupiah()).sum();
+        assertEquals(shuPlan.jasaAnggota().rupiah(), sumJa);
+
+        // 3. Already-settled prior-year Komparador tranche with zero FY activity must be excluded in next year
+        komparadorService.receiveCapital(new ReceiveCapitalCmd(
+                null, "Komparador Lunas Test", LenderType.INDIVIDU,
+                "KMP-LUNAS-2026", Money.of(10_000_000), Money.of(10_000_000), Money.of(100_000),
+                1, d, AccountCode.BANK_BRI.code(), "Test settled"
+        ), "bendahara");
+        jdbc.sql("UPDATE komparador_tranches SET sisa_pokok = 0, status = 'LUNAS' WHERE kode_tranche = 'KMP-LUNAS-2026'").update();
+        assertTrue(reportingService.getNominatifKomparador(fy + 1).stream()
+                .noneMatch(r -> "KMP-LUNAS-2026".equals(r.kodeTranche())),
+                "Settled prior-year tranche with zero activity must not appear in next year Nominatif Komparador");
+    }
+
     private void assertPdfValid(byte[] bytes, int minPages) throws Exception {
         assertNotNull(bytes);
         assertTrue(bytes.length > 1500, "PDF file too small: " + bytes.length);

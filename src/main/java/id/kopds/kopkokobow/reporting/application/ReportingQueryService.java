@@ -1018,6 +1018,7 @@ public class ReportingQueryService {
                 JOIN journals j ON j.id = jl.journal_id
                 WHERE j.fiscal_year = :fy
                   AND j.status = 'POSTED'
+                  AND j.journal_type <> 'REVERSAL'
                   AND j.reference_type = 'DUES_DRIFT_ADJ'
                   AND jl.account_code IN ('3102', '2201')
                 GROUP BY jl.account_code
@@ -1040,7 +1041,7 @@ public class ReportingQueryService {
 
         Long prevNonOpening = jdbc.sql("""
                 SELECT COUNT(*) FROM journals
-                WHERE fiscal_year = :prevFy AND status = 'POSTED' AND journal_type <> 'OPENING_BALANCE'
+                WHERE fiscal_year = :prevFy AND status = 'POSTED' AND journal_type NOT IN ('OPENING_BALANCE', 'REVERSAL')
                 """)
                 .param("prevFy", prevYear).query(Long.class).single();
         boolean hasPrevFy = prevNonOpening != null && prevNonOpening > 0L;
@@ -1155,7 +1156,7 @@ public class ReportingQueryService {
                        COALESCE(SUM(CASE WHEN j.id IS NOT NULL THEN jl.credit ELSE 0 END), 0) AS cr
                 FROM accounts a
                 LEFT JOIN journal_lines jl ON jl.account_code = a.code
-                LEFT JOIN journals j ON j.id = jl.journal_id AND j.fiscal_year = :fy AND j.status = 'POSTED'
+                LEFT JOIN journals j ON j.id = jl.journal_id AND j.fiscal_year = :fy AND j.status = 'POSTED' AND j.journal_type <> 'REVERSAL'
                 GROUP BY a.code, a.normal_side
                 """)
                 .param("fy", fiscalYear)
@@ -1214,7 +1215,7 @@ public class ReportingQueryService {
                        COALESCE(SUM(CASE WHEN j.id IS NOT NULL AND j.journal_type IN ('ADJUSTMENT','YEAR_END_PROVISION','SHU_CAPITALIZATION','SHU_PRIOR_CAPITALIZATION') THEN jl.credit ELSE 0 END), 0) AS adj_k
                 FROM accounts a
                 LEFT JOIN journal_lines jl ON jl.account_code = a.code
-                LEFT JOIN journals j ON j.id = jl.journal_id AND j.fiscal_year = :fy AND j.status = 'POSTED'
+                LEFT JOIN journals j ON j.id = jl.journal_id AND j.fiscal_year = :fy AND j.status = 'POSTED' AND j.journal_type <> 'REVERSAL'
                 GROUP BY a.code, a.name, a.type, a.normal_side, a.sort_order
                 ORDER BY a.sort_order ASC, a.code ASC
                 """)
@@ -1343,6 +1344,9 @@ public class ReportingQueryService {
                     long afterP = paidAfterFy.getOrDefault(tid, 0L);
                     long sisaAkhir = Math.max(0L, rs.getLong("sisa_pokok") + afterP);
                     long sisaAwal = carryover ? (sisaAkhir + inFy[0]) : 0L;
+                    if (carryover && sisaAwal == 0L && inFy[0] == 0L && inFy[1] == 0L) {
+                        return null;
+                    }
                     String statusAsOf = sisaAkhir == 0L ? "LUNAS" : "AKTIF";
                     return new NominatifKomparadorRow(
                             0,
@@ -1366,7 +1370,7 @@ public class ReportingQueryService {
         List<NominatifKomparadorRow> result = new ArrayList<>(raw.size());
         int seqCo = 1;
         for (NominatifKomparadorRow r : raw) {
-            if (!r.carryover()) continue;
+            if (r == null || !r.carryover()) continue;
             result.add(new NominatifKomparadorRow(
                     seqCo++, r.kodeTranche(), r.namaPemodal(), r.jenis(), r.tglMulai(), r.tenorBulan(),
                     true, r.pokokAwal(), r.sisaAwalTahun(), r.bayarPokokFy(), r.bayarBungaFy(),
@@ -1375,7 +1379,7 @@ public class ReportingQueryService {
         }
         int seqNew = 1;
         for (NominatifKomparadorRow r : raw) {
-            if (r.carryover()) continue;
+            if (r == null || r.carryover()) continue;
             result.add(new NominatifKomparadorRow(
                     seqNew++, r.kodeTranche(), r.namaPemodal(), r.jenis(), r.tglMulai(), r.tenorBulan(),
                     false, r.pokokAwal(), r.sisaAwalTahun(), r.bayarPokokFy(), r.bayarBungaFy(),
@@ -1658,7 +1662,7 @@ public class ReportingQueryService {
                 FROM journal_lines jl
                 JOIN journals j ON j.id = jl.journal_id
                 WHERE j.status = 'POSTED'
-                  AND j.journal_type <> 'OPENING_BALANCE'
+                  AND j.journal_type NOT IN ('OPENING_BALANCE', 'REVERSAL')
                   AND jl.member_id IS NOT NULL
                   AND jl.credit > 0
                   AND jl.account_code IN ('3101','3102','2201')
