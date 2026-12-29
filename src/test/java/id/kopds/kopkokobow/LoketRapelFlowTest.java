@@ -117,6 +117,10 @@ class LoketRapelFlowTest {
         var ctxPaidOff = loketService.loadMemberContext(memberId, 2026);
         assertTrue(ctxPaidOff.duesMatrix().get(0).paid());
         assertTrue(ctxPaidOff.activeLoans().isEmpty(), "Pinjaman harus sudah berstatus LUNAS setelah pelunasan penuh");
+        var payoffLoans = loketService.findLoansByJournalId(payoff.journalId());
+        assertEquals(1, payoffLoans.size(), "findLoansByJournalId harus tetap mengembalikan pinjaman yang baru lunas");
+        assertEquals("PK-LKT-951", payoffLoans.getFirst().noPk());
+        assertEquals("LUNAS", payoffLoans.getFirst().status());
         long payoffAtb = jdbc.sql("SELECT atb_tercatat FROM loan_payments WHERE journal_id = :jid AND loan_id = :lid")
                 .param("jid", payoff.journalId()).param("lid", loanId).query(Long.class).single();
         assertEquals(500_000L, payoffAtb, "Early full payoff with 1x interest must default ATB to 1x atb_bulanan");

@@ -43,6 +43,8 @@ import id.kopds.kopkokobow.reporting.domain.MonthlyAttachmentItem;
 import id.kopds.kopkokobow.reporting.domain.MonthlyBundleOptions;
 import id.kopds.kopkokobow.reporting.domain.MonthlyBundlePreview;
 import id.kopds.kopkokobow.reporting.domain.PeriodSnapshotSummary;
+import id.kopds.kopkokobow.reporting.domain.ThermalDisbursementReceiptData;
+import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig;
 import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
 import id.kopds.kopkokobow.reporting.domain.MemberShuShare;
 import id.kopds.kopkokobow.reporting.domain.NominatifSimpananRow;
@@ -2463,7 +2465,7 @@ public class PdfReportWriter {
     public byte[] exportThermalReceipt80mm(ThermalReceiptData data, int copies, boolean showAll11Items) {
         int safeCopies = Math.max(1, Math.min(3, copies));
         float widthPt = 226.77f; // 80mm
-        float heightPt = 520f;   // fits full 11-item MODEL: KM slip cleanly
+        float heightPt = 560f;   // fits full 11-item MODEL: KM slip + stamped signature cleanly
         final Font fOrg = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 7.6f, Color.BLACK);
         final Font fAddr = FontFactory.getFont(FontFactory.HELVETICA, 6.2f, Color.BLACK);
         final Font fTitle = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8.6f, Color.BLACK);
@@ -2582,14 +2584,23 @@ public class PdfReportWriter {
 
                 Paragraph sigRole = new Paragraph("Bendahara,", fSmall);
                 sigRole.setAlignment(Element.ALIGN_CENTER);
-                sigRole.setSpacingBefore(14);
+                sigRole.setSpacingBefore(10);
                 doc.add(sigRole);
 
+                byte[] kmSigPng = ReceiptSignatureStampHelper.getKmSigStampPdfPng();
+                if (kmSigPng.length > 0) {
+                    Image sigImg = Image.getInstance(kmSigPng);
+                    sigImg.scaleToFit(96f, 42f);
+                    sigImg.setAlignment(Element.ALIGN_CENTER);
+                    sigImg.setSpacingBefore(2f);
+                    doc.add(sigImg);
+                }
+
                 String bendahara = (data.namaBendahara() == null || data.namaBendahara().isBlank())
-                        ? "I Dewa Putu Ariyoga" : data.namaBendahara().trim();
+                        ? ThermalPrinterConfig.DEFAULT_BENDAHARA : data.namaBendahara().trim();
                 Paragraph sigName = new Paragraph(bendahara, fSmallBold);
                 sigName.setAlignment(Element.ALIGN_CENTER);
-                sigName.setSpacingBefore(26);
+                sigName.setSpacingBefore(kmSigPng.length > 0 ? 2f : 26f);
                 doc.add(sigName);
 
                 Paragraph copyLbl = new Paragraph("[" + EscPosReceiptFormatter.copyLabel(copy) + "]", fSmallBold);
@@ -2603,6 +2614,225 @@ public class PdfReportWriter {
         } catch (Exception e) {
             throw new DomainException("Gagal membuat PDF struk thermal 80mm: " + e.getMessage());
         }
+    }
+
+    public byte[] exportThermalDisbursement80mm(ThermalDisbursementReceiptData data, int copies) {
+        int safeCopies = Math.max(1, Math.min(5, copies));
+        float widthPt = 226.77f; // 80mm
+        float heightPt = 610f;   // fits full MODEL: KK blanko + stamped signatures cleanly
+        final Font fOrg = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 7.6f, Color.BLACK);
+        final Font fAddr = FontFactory.getFont(FontFactory.HELVETICA, 6.2f, Color.BLACK);
+        final Font fTitle = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8.6f, Color.BLACK);
+        final Font fSmall = FontFactory.getFont(FontFactory.HELVETICA, 6.6f, Color.BLACK);
+        final Font fSmallBold = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 6.6f, Color.BLACK);
+        final Font fTotal = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 7.8f, Color.BLACK);
+        final Font fNote = FontFactory.getFont(FontFactory.HELVETICA, 5.9f, Color.BLACK);
+        final DateTimeFormatter dDash = DateTimeFormatter.ofPattern("dd-MM-yyyy");
+
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document doc = new Document(new Rectangle(widthPt, heightPt), 10f, 10f, 10f, 10f);
+            PdfWriter.getInstance(doc, out);
+            doc.open();
+
+            String noSurat = safeStr(data.noSurat()).isBlank()
+                    ? ThermalDisbursementReceiptData.formatDefaultNoSurat(data.noPk(), data.tglPembayaran())
+                    : data.noSurat().trim();
+            Money pokok = data.pokokPinjaman() == null ? Money.ZERO : data.pokokPinjaman();
+            Money angsPokok = data.angsuranPokok() == null ? Money.ZERO : data.angsuranPokok();
+            Money bunga = data.bungaBulanan() == null ? Money.ZERO : data.bungaBulanan();
+            String mulai = safeStr(data.mulaiDiangsurBulan()).isBlank()
+                    ? ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(data.tglPembayaran())
+                    : data.mulaiDiangsurBulan().trim();
+            String pctStr = ThermalDisbursementReceiptData.formatPercentPlain(data.bungaPersen());
+            String kota = safeStr(data.kotaTtd()).isBlank() ? "Sumbawa Besar" : data.kotaTtd().trim();
+            String ketua = safeStr(data.namaKetua()).isBlank()
+                    ? ThermalPrinterConfig.DEFAULT_KETUA : data.namaKetua().trim();
+            String bendahara = safeStr(data.namaBendahara()).isBlank()
+                    ? ThermalPrinterConfig.DEFAULT_BENDAHARA : data.namaBendahara().trim();
+            String penerima = data.noAnggota() > 0
+                    ? String.format("#%03d %s", data.noAnggota(), safeStr(data.namaAnggota()))
+                    : safeStr(data.namaAnggota());
+            byte[] kkSigPng = ReceiptSignatureStampHelper.getKkSigStampPdfPng();
+
+            for (int copy = 1; copy <= safeCopies; copy++) {
+                if (copy > 1) doc.newPage();
+
+                // Authentic old blanko letterhead — NO top logo
+                Paragraph org = new Paragraph("KOPERASI DHARMA SENTANA\nBANJAR SUKA DUKA", fOrg);
+                org.setAlignment(Element.ALIGN_CENTER);
+                org.setLeading(9.2f);
+                doc.add(org);
+
+                Paragraph addr = new Paragraph("RT.17/RW.05 Kel. Seketeng SUMBAWA BESAR", fAddr);
+                addr.setAlignment(Element.ALIGN_CENTER);
+                addr.setSpacingAfter(2f);
+                doc.add(addr);
+
+                Paragraph div1 = new Paragraph("=".repeat(46), fAddr);
+                div1.setAlignment(Element.ALIGN_CENTER);
+                doc.add(div1);
+
+                Paragraph title = new Paragraph("BUKTI PENGELUARAN UANG KAS", fTitle);
+                title.setAlignment(Element.ALIGN_CENTER);
+                title.setSpacingBefore(2f);
+                doc.add(title);
+
+                Paragraph model = new Paragraph("MODEL : KK  •  NO. " + noSurat, fSmallBold);
+                model.setAlignment(Element.ALIGN_CENTER);
+                model.setSpacingAfter(3f);
+                doc.add(model);
+
+                PdfPTable meta = new PdfPTable(new float[]{4.3f, 5.7f});
+                meta.setWidthPercentage(100);
+                addThermalMeta(meta, "Tanggal Pembayaran", data.tglPembayaran() == null ? "-" : data.tglPembayaran().format(dDash), fSmall, fSmall);
+                addThermalMeta(meta, "Tanggal Pembukuan", data.tglPembukuan() == null ? "-" : data.tglPembukuan().format(dDash), fSmall, fSmall);
+                addThermalMeta(meta, "Paraf", "_______________", fSmall, fSmall);
+                if (data.noPk() != null && !data.noPk().isBlank()) {
+                    addThermalMeta(meta, "No. PK", data.noPk().trim(), fSmall, fSmallBold);
+                }
+                doc.add(meta);
+
+                Paragraph div2 = new Paragraph("-".repeat(52), fAddr);
+                div2.setAlignment(Element.ALIGN_CENTER);
+                div2.setSpacingBefore(2f);
+                div2.setSpacingAfter(2f);
+                doc.add(div2);
+
+                addKkLine(doc, "1. Diberikan Pinjaman Uang/Membeli Barang Kepada:", fSmall, 0f, 1f);
+                addKkLine(doc, "   " + penerima, fSmallBold, 0f, 2f);
+
+                PdfPTable amtTbl = new PdfPTable(new float[]{4.5f, 5.5f});
+                amtTbl.setWidthPercentage(100);
+                addThermalMeta(amtTbl, "2. Banyaknya Uang", "Rp. " + pokok.formatPlain(), fSmall, fSmallBold);
+                addThermalMeta(amtTbl, "   Terbilang", data.terbilang(), fSmall, fSmall);
+                doc.add(amtTbl);
+
+                addKkLine(doc, "3. Untuk Pembayaran :", fSmall, 2f, 0.5f);
+                addKkLine(doc, "   Atas pinjaman uang dan atau membeli barang selama : " + data.tenorBulan() + " bulan", fSmall, 0f, 2f);
+                addKkLine(doc, "4. Terhitung mulai diangsur Pokok Pinjaman + Bunga/Jasa Pinjaman Bulan : " + mulai, fSmall, 0f, 2f);
+                addKkLine(doc, "5. Pokok Pinjaman Uang Rp. " + pokok.formatPlain() + " dibagi " + data.tenorBulan() + " bulan,", fSmall, 0f, 0.5f);
+                PdfPTable p5 = new PdfPTable(new float[]{5.8f, 4.2f});
+                p5.setWidthPercentage(100);
+                addThermalPair(p5, "   Angsuran Pokok", "Rp. " + angsPokok.formatPlain(), fSmall, fSmallBold);
+                doc.add(p5);
+
+                addKkLine(doc, "6. Pokok Pinjaman Uang Rp. " + pokok.formatPlain() + " dikali " + pctStr + " per %,", fSmall, 2f, 0.5f);
+                PdfPTable p6 = new PdfPTable(new float[]{5.8f, 4.2f});
+                p6.setWidthPercentage(100);
+                addThermalPair(p6, "   Bunga/Jasa", "Rp. " + bunga.formatPlain(), fSmall, fSmallBold);
+                doc.add(p6);
+
+                Paragraph div3 = new Paragraph("-".repeat(52), fAddr);
+                div3.setAlignment(Element.ALIGN_CENTER);
+                div3.setSpacingBefore(2f);
+                div3.setSpacingAfter(2f);
+                doc.add(div3);
+
+                addKkLine(doc, "7. Jumlah yang harus dibayar setiap bulan sampai lunas :", fSmall, 0f, 2f);
+
+                Paragraph div4 = new Paragraph("=".repeat(46), fAddr);
+                div4.setAlignment(Element.ALIGN_CENTER);
+                div4.setSpacingAfter(2f);
+                doc.add(div4);
+
+                PdfPTable tot = new PdfPTable(new float[]{5.0f, 5.0f});
+                tot.setWidthPercentage(100);
+                addThermalPair(tot, "TOTAL / BULAN", "Rp. " + data.totalAngsuranBulanan().formatPlain(), fTotal, fTotal);
+                doc.add(tot);
+
+                Paragraph div5 = new Paragraph("=".repeat(46), fAddr);
+                div5.setAlignment(Element.ALIGN_CENTER);
+                div5.setSpacingBefore(2f);
+                div5.setSpacingAfter(4f);
+                doc.add(div5);
+
+                Paragraph cityDate = new Paragraph(
+                        kota + ", " + ThermalDisbursementReceiptData.formatIndonesianDate(data.tglPembayaran()), fSmall
+                );
+                cityDate.setAlignment(Element.ALIGN_RIGHT);
+                cityDate.setSpacingAfter(3f);
+                doc.add(cityDate);
+
+                PdfPTable sigRoles = new PdfPTable(new float[]{1f, 1f});
+                sigRoles.setWidthPercentage(100);
+                addKkSigCell(sigRoles, "Ketua,", fSmall);
+                addKkSigCell(sigRoles, "Bendahara,", fSmall);
+                doc.add(sigRoles);
+
+                if (kkSigPng.length > 0) {
+                    Image sigImg = Image.getInstance(kkSigPng);
+                    sigImg.scaleToFit(196f, 54f);
+                    sigImg.setAlignment(Element.ALIGN_CENTER);
+                    sigImg.setSpacingBefore(1f);
+                    sigImg.setSpacingAfter(1f);
+                    doc.add(sigImg);
+                } else {
+                    Paragraph gap = new Paragraph(" ", fSmall);
+                    gap.setSpacingAfter(26f);
+                    doc.add(gap);
+                }
+
+                PdfPTable sigNames = new PdfPTable(new float[]{1f, 1f});
+                sigNames.setWidthPercentage(100);
+                addKkSigCell(sigNames, ketua, fSmallBold);
+                addKkSigCell(sigNames, bendahara, fSmallBold);
+                doc.add(sigNames);
+
+                Paragraph penRole = new Paragraph("Penerima,", fSmall);
+                penRole.setAlignment(Element.ALIGN_CENTER);
+                penRole.setSpacingBefore(6f);
+                doc.add(penRole);
+
+                Paragraph penName = new Paragraph(safeStr(data.namaAnggota()).isBlank() ? "-" : data.namaAnggota().trim(), fSmallBold);
+                penName.setAlignment(Element.ALIGN_CENTER);
+                penName.setSpacingBefore(22f);
+                doc.add(penName);
+
+                Paragraph div6 = new Paragraph("-".repeat(52), fAddr);
+                div6.setAlignment(Element.ALIGN_CENTER);
+                div6.setSpacingBefore(5f);
+                div6.setSpacingAfter(2f);
+                doc.add(div6);
+
+                Paragraph notes = new Paragraph(
+                        "CATATAN :\n"
+                                + "- Lembar 1 Penerima\n"
+                                + "- Lembar 2 Bendahara\n"
+                                + "- Lembar 3 Sekretaris\n"
+                                + "- Lembar 4 Badan Pengawas\n"
+                                + "- Lembar 5 Ketua Koperasi",
+                        fNote
+                );
+                notes.setLeading(7.2f);
+                doc.add(notes);
+
+                Paragraph copyLbl = new Paragraph("[" + EscPosReceiptFormatter.kkCopyLabel(copy) + "]", fSmallBold);
+                copyLbl.setAlignment(Element.ALIGN_CENTER);
+                copyLbl.setSpacingBefore(5f);
+                doc.add(copyLbl);
+            }
+
+            doc.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new DomainException("Gagal membuat PDF struk MODEL: KK 80mm: " + e.getMessage());
+        }
+    }
+
+    private void addKkLine(Document doc, String text, Font font, float before, float after) throws Exception {
+        Paragraph p = new Paragraph(text, font);
+        p.setLeading(8.0f);
+        p.setSpacingBefore(before);
+        p.setSpacingAfter(after);
+        doc.add(p);
+    }
+
+    private void addKkSigCell(PdfPTable tbl, String text, Font font) {
+        PdfPCell c = new PdfPCell(new Phrase(text, font));
+        c.setBorder(Rectangle.NO_BORDER);
+        c.setHorizontalAlignment(Element.ALIGN_CENTER);
+        c.setPadding(1f);
+        tbl.addCell(c);
     }
 
     public byte[] exportMemberExitInvoice(MemberExitInvoiceData data) {

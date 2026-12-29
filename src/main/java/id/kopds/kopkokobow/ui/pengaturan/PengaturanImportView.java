@@ -939,13 +939,21 @@ public class PengaturanImportView extends VerticalLayout {
         lanPort.setMin(1);
         lanPort.setMax(65535);
 
-        ComboBox<Integer> copiesCombo = new ComboBox<>("Jumlah Lembar Default");
+        ComboBox<Integer> copiesCombo = new ComboBox<>("Jumlah Lembar Default (MODEL: KM)");
         copiesCombo.setItems(1, 2, 3);
         copiesCombo.setItemLabelGenerator(c -> c + " Lembar");
         copiesCombo.setValue(cfg.defaultCopies());
 
+        ComboBox<Integer> kkCopiesCombo = new ComboBox<>("Jumlah Lembar Default (MODEL: KK)");
+        kkCopiesCombo.setItems(1, 2, 3, 4, 5);
+        kkCopiesCombo.setItemLabelGenerator(c -> c + " Lembar");
+        kkCopiesCombo.setValue(cfg.defaultKkCopies());
+
         TextField bendaharaField = new TextField("Nama Bendahara di Struk");
         bendaharaField.setValue(cfg.namaBendahara());
+
+        TextField ketuaField = new TextField("Nama Ketua di Struk (MODEL: KK)");
+        ketuaField.setValue(cfg.namaKetua());
 
         Checkbox allItemsCb = new Checkbox("Tampilkan lengkap 11 item (MODEL: KM)");
         allItemsCb.setValue(cfg.showAll11Items());
@@ -953,7 +961,10 @@ public class PengaturanImportView extends VerticalLayout {
         Checkbox autoCutCb = new Checkbox("Potong Kertas Otomatis (Auto-Cut ESC/POS)");
         autoCutCb.setValue(cfg.autoCut());
 
-        FormLayout form = new FormLayout(modeCombo, usbCombo, lanHost, lanPort, copiesCombo, bendaharaField);
+        FormLayout form = new FormLayout(
+                modeCombo, usbCombo, lanHost, lanPort,
+                copiesCombo, kkCopiesCombo, bendaharaField, ketuaField
+        );
         form.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1), new FormLayout.ResponsiveStep("640px", 2));
 
         HorizontalLayout checks = new HorizontalLayout(allItemsCb, autoCutCb, reloadPrintersBtn);
@@ -970,7 +981,9 @@ public class PengaturanImportView extends VerticalLayout {
                         copiesCombo.getValue() == null ? 2 : copiesCombo.getValue(),
                         Boolean.TRUE.equals(allItemsCb.getValue()),
                         Boolean.TRUE.equals(autoCutCb.getValue()),
-                        bendaharaField.getValue()
+                        bendaharaField.getValue(),
+                        kkCopiesCombo.getValue() == null ? 2 : kkCopiesCombo.getValue(),
+                        ketuaField.getValue()
                 );
                 thermalPrinterService.saveConfig(updated);
                 Notification.show("Pengaturan printer berhasil disimpan!", 3500, Notification.Position.TOP_END)

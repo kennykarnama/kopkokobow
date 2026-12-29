@@ -37,6 +37,7 @@ import id.kopds.kopkokobow.membership.domain.LoketReceiptSummary;
 import id.kopds.kopkokobow.membership.domain.Member;
 import id.kopds.kopkokobow.membership.domain.MemberStatus;
 import id.kopds.kopkokobow.reporting.application.DashboardSummaryQueryService.MemberSearchBy;
+import id.kopds.kopkokobow.reporting.domain.ThermalDisbursementReceiptData;
 import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
 import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
 import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
@@ -47,6 +48,7 @@ import id.kopds.kopkokobow.ui.components.LiveReceiptCard.ReceiptLoanLine;
 import id.kopds.kopkokobow.ui.components.ProfileAvatar;
 import id.kopds.kopkokobow.ui.components.RapelMonthStrip;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
+import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog.DefaultSlipTab;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -655,20 +657,31 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         if (saveBtn != null) saveBtn.setEnabled(false);
         try {
             List<LoanPaymentInput> lps = new ArrayList<>();
+            Map<Long, ActiveLoanItem> prePaymentLoans = new LinkedHashMap<>();
             for (LoanInputRow lr : loanInputs.values()) {
+                Money p = Money.of(Math.round(nz(lr.pokokField())));
+                Money b = Money.of(Math.round(nz(lr.bungaField())));
                 lps.add(new LoanPaymentInput(
                         lr.loan().loanId(),
-                        Money.of(Math.round(nz(lr.pokokField()))),
-                        Money.of(Math.round(nz(lr.bungaField()))),
+                        p,
+                        b,
                         Money.of(Math.round(nz(lr.atbField())))
                 ));
+                if (p.isPositive() || b.isPositive()) {
+                    prePaymentLoans.put(lr.loan().loanId(), lr.loan());
+                }
             }
+            for (ActiveLoanItem active : currentCtx.activeLoans()) {
+                prePaymentLoans.putIfAbsent(active.loanId(), active);
+            }
+            Member memberSnapshot = currentCtx.member();
+            List<ActiveLoanItem> activeLoansSnapshot = new ArrayList<>(prePaymentLoans.values());
             String cashCode = "Bank BRI".equals(methodCombo.getValue())
                     ? AccountCode.BANK_BRI.code()
                     : AccountCode.KAS_TUNAI.code();
 
             LoketReceiptSummary res = loketService.collectPayment(new CollectPaymentCmd(
-                    currentCtx.member().id(),
+                    memberSnapshot.id(),
                     FISCAL_YEAR,
                     payDatePicker.getValue(),
                     cashCode,
@@ -683,15 +696,18 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
                     5000, Notification.Position.TOP_END)
                     .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
 
-            loadMember(currentCtx.member().id());
+            loadMember(memberSnapshot.id());
             if (onDataChanged != null) {
                 onDataChanged.run();
             }
             if (printAfter) {
                 ThermalReceiptData receiptData = thermalPrinterService.fromLoketReceipt(
-                        res, currentCtx.member(), currentCtx.activeLoans()
+                        res, memberSnapshot, activeLoansSnapshot
                 );
-                new ThermalReceiptDialog(receiptData, thermalPrinterService, pdfWriter).open();
+                List<ThermalDisbursementReceiptData> kkList = activeLoansSnapshot.stream()
+                        .map(loan -> thermalPrinterService.fromActiveLoanKk(loan, memberSnapshot, res.payDate()))
+                        .toList();
+                new ThermalReceiptDialog(receiptData, kkList, DefaultSlipTab.KM, thermalPrinterService, pdfWriter).open();
             }
         } catch (DomainException ex) {
             refreshReceipt();
@@ -730,8 +746,19 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         }).setHeader("Status").setWidth("105px").setFlexGrow(0);
         grid.addComponentColumn(r -> {
             Button printBtn = new Button("Struk", VaadinIcon.PRINT.create(), e -> {
-                ThermalReceiptData rd = thermalPrinterService.fromLoketReceipt(r, ctx.member(), ctx.activeLoans());
-                new ThermalReceiptDialog(rd, thermalPrinterService, pdfWriter).open();
+                Map<Long, ActiveLoanItem> mergedLoans = new LinkedHashMap<>();
+                for (ActiveLoanItem paidLoan : loketService.findLoansByJournalId(r.journalId())) {
+                    mergedLoans.put(paidLoan.loanId(), paidLoan);
+                }
+                for (ActiveLoanItem active : ctx.activeLoans()) {
+                    mergedLoans.putIfAbsent(active.loanId(), active);
+                }
+                List<ActiveLoanItem> loansForReceipt = new ArrayList<>(mergedLoans.values());
+                ThermalReceiptData rd = thermalPrinterService.fromLoketReceipt(r, ctx.member(), loansForReceipt);
+                List<ThermalDisbursementReceiptData> kkList = loansForReceipt.stream()
+                        .map(loan -> thermalPrinterService.fromActiveLoanKk(loan, ctx.member(), r.payDate()))
+                        .toList();
+                new ThermalReceiptDialog(rd, kkList, DefaultSlipTab.KM, thermalPrinterService, pdfWriter).open();
             });
             printBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
             printBtn.setEnabled("POSTED".equals(r.status()));

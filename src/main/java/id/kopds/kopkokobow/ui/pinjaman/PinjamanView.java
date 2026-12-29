@@ -58,6 +58,7 @@ import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.shared.domain.PageResult;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
+import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog.DefaultSlipTab;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import id.kopds.kopkokobow.ui.loket.LoketAnggotaView;
 import jakarta.annotation.security.PermitAll;
@@ -753,7 +754,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
             // Refresh member snapshot & active loans
             selectMemberForLoan(membershipService.getMemberDetail(selectedMember.id()));
             if (realizeNow) {
-                new ThermalReceiptDialog(thermalPrinterService.fromLoanDisbursement(result), thermalPrinterService, pdfWriter).open();
+                openLoanThermalDialog(result);
             }
         } catch (DomainException ex) {
             Notification.show(ex.getMessage(), 6000, Notification.Position.TOP_CENTER)
@@ -951,7 +952,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
                         .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
                 loadPending(1, pendingPager.getPageSize());
                 refreshPendingBadge();
-                new ThermalReceiptDialog(thermalPrinterService.fromLoanDisbursement(realized), thermalPrinterService, pdfWriter).open();
+                openLoanThermalDialog(realized);
             } catch (DomainException ex) {
                 Notification.show(ex.getMessage(), 5000, Notification.Position.TOP_CENTER)
                         .addThemeVariants(NotificationVariant.LUMO_ERROR);
@@ -1056,7 +1057,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
             detailBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
 
             Button strukBtn = new Button("Struk", VaadinIcon.PRINT.create(), e ->
-                    new ThermalReceiptDialog(thermalPrinterService.fromLoanDisbursement(l), thermalPrinterService, pdfWriter).open());
+                    openLoanThermalDialog(l));
             strukBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
             strukBtn.setEnabled(l.status() == LoanStatus.BERJALAN || l.status() == LoanStatus.LUNAS);
 
@@ -1106,7 +1107,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         d.add(box);
 
         Button strukBtn = new Button("Cetak Struk 80mm", VaadinIcon.PRINT.create(), e ->
-                new ThermalReceiptDialog(thermalPrinterService.fromLoanDisbursement(l), thermalPrinterService, pdfWriter).open());
+                openLoanThermalDialog(l));
         strukBtn.setEnabled(l.status() == LoanStatus.BERJALAN || l.status() == LoanStatus.LUNAS);
 
         Button loketBtn = new Button("Buka di Loket Harian", VaadinIcon.MONEY_DEPOSIT.create(), e -> {
@@ -1124,6 +1125,16 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
     }
 
     // ==================== HELPERS ====================
+
+    private void openLoanThermalDialog(LoanApplication loan) {
+        new ThermalReceiptDialog(
+                thermalPrinterService.fromLoanDisbursement(loan),
+                List.of(thermalPrinterService.fromLoanDisbursementKk(loan)),
+                DefaultSlipTab.KK,
+                thermalPrinterService,
+                pdfWriter
+        ).open();
+    }
 
     private void refreshPendingBadge() {
         long count = lendingService.countPendingApproval();

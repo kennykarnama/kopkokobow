@@ -6,6 +6,7 @@ import id.kopds.kopkokobow.membership.domain.ActiveLoanItem;
 import id.kopds.kopkokobow.membership.domain.LoketReceiptSummary;
 import id.kopds.kopkokobow.membership.domain.Member;
 import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData;
+import id.kopds.kopkokobow.reporting.domain.ThermalDisbursementReceiptData;
 import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig;
 import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig.ConnectionMode;
 import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
@@ -82,6 +83,7 @@ public class ThermalPrinterService {
             }
             int port = parseInt(p.getProperty("lan.port"), def.lanPort());
             int copies = parseInt(p.getProperty("default.copies"), def.defaultCopies());
+            int kkCopies = parseInt(p.getProperty("default.kk.copies"), copies);
             boolean showAll = Boolean.parseBoolean(p.getProperty("show.all.items", String.valueOf(def.showAll11Items())));
             boolean autoCut = Boolean.parseBoolean(p.getProperty("auto.cut", String.valueOf(def.autoCut())));
             return new ThermalPrinterConfig(
@@ -92,7 +94,9 @@ public class ThermalPrinterService {
                     copies,
                     showAll,
                     autoCut,
-                    p.getProperty("bendahara.name", def.namaBendahara()).trim()
+                    p.getProperty("bendahara.name", def.namaBendahara()).trim(),
+                    kkCopies,
+                    p.getProperty("ketua.name", def.namaKetua()).trim()
             );
         } catch (IOException ex) {
             log.warn("Gagal membaca konfigurasi printer {}: {}", file, ex.getMessage());
@@ -113,9 +117,11 @@ public class ThermalPrinterService {
         p.setProperty("lan.host", cfg.lanHost());
         p.setProperty("lan.port", String.valueOf(cfg.lanPort()));
         p.setProperty("default.copies", String.valueOf(cfg.defaultCopies()));
+        p.setProperty("default.kk.copies", String.valueOf(cfg.defaultKkCopies()));
         p.setProperty("show.all.items", String.valueOf(cfg.showAll11Items()));
         p.setProperty("auto.cut", String.valueOf(cfg.autoCut()));
         p.setProperty("bendahara.name", cfg.namaBendahara());
+        p.setProperty("ketua.name", cfg.namaKetua());
         try (OutputStream out = Files.newOutputStream(file)) {
             p.store(out, "Koperasi DHS Thermal Printer Configuration (Iware XH-80UL)");
         }
@@ -151,9 +157,49 @@ public class ThermalPrinterService {
         return formatter.formatPlainTextPreview(data, copyNumber, showAll11Items);
     }
 
+    public String previewKmHeader(ThermalReceiptData data, boolean showAll11Items) {
+        return formatter.formatKmHeaderForPreview(data, showAll11Items);
+    }
+
+    public String previewKmFooter(ThermalReceiptData data, int copyNumber) {
+        return formatter.formatKmFooterForPreview(data, copyNumber);
+    }
+
     public void printEscPos(ThermalReceiptData data, int copies, boolean showAll11Items) {
         ThermalPrinterConfig cfg = loadConfig();
         byte[] bytes = formatter.formatBytes(data, copies, showAll11Items, cfg.autoCut());
+        sendRawBytes(cfg, bytes);
+    }
+
+    public String previewDisbursementText(ThermalDisbursementReceiptData data, int copyNumber) {
+        return formatter.formatDisbursementPreview(data, copyNumber);
+    }
+
+    public String previewDisbursementHeader(ThermalDisbursementReceiptData data) {
+        return formatter.formatDisbursementHeaderForPreview(data);
+    }
+
+    public String previewDisbursementFooter(ThermalDisbursementReceiptData data, int copyNumber) {
+        return formatter.formatDisbursementFooterForPreview(data, copyNumber);
+    }
+
+    public void printDisbursementEscPos(ThermalDisbursementReceiptData data, int copies) {
+        ThermalPrinterConfig cfg = loadConfig();
+        byte[] bytes = formatter.formatDisbursementBytes(data, copies, cfg.autoCut());
+        sendRawBytes(cfg, bytes);
+    }
+
+    public void printCombinedKmAndKkEscPos(
+            ThermalReceiptData kmData,
+            int kmCopies,
+            boolean showAll11Items,
+            ThermalDisbursementReceiptData kkData,
+            int kkCopies
+    ) {
+        ThermalPrinterConfig cfg = loadConfig();
+        byte[] bytes = formatter.formatCombinedKmAndKkBytes(
+                kmData, kmCopies, showAll11Items, kkData, kkCopies, cfg.autoCut()
+        );
         sendRawBytes(cfg, bytes);
     }
 
@@ -333,6 +379,74 @@ public class ThermalPrinterService {
                 "-",
                 loan.tenorBulan() + "x (" + loan.sisaPokok().formatPlain() + ")",
                 "",
+                cfg.namaBendahara()
+        );
+    }
+
+    public ThermalDisbursementReceiptData fromLoanDisbursementKk(LoanApplication loan) {
+        ThermalPrinterConfig cfg = loadConfig();
+        LocalDate payDate = loan.tglRealisasi() != null ? loan.tglRealisasi()
+                : (loan.tglPengajuan() != null ? loan.tglPengajuan() : LocalDate.now());
+        Money pokok = loan.pokokAwal() == null ? Money.ZERO : loan.pokokAwal();
+        int tenor = Math.max(1, loan.tenorBulan());
+        Money angsPokok = (loan.atbBulanan() != null && loan.atbBulanan().isPositive())
+                ? loan.atbBulanan()
+                : Money.of(Math.round((double) pokok.rupiah() / tenor));
+        Money bungaBln = Money.of(Math.round(pokok.rupiah() * (loan.sukuBungaPersen() / 100.0)));
+        return new ThermalDisbursementReceiptData(
+                ThermalDisbursementReceiptData.formatDefaultNoSurat(loan.noPk(), payDate),
+                loan.noPk(),
+                payDate,
+                payDate.plusDays(1),
+                loan.noAnggota(),
+                loan.memberNama(),
+                pokok,
+                tenor,
+                ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(payDate),
+                angsPokok,
+                loan.sukuBungaPersen(),
+                bungaBln,
+                "Sumbawa Besar",
+                cfg.namaKetua(),
+                cfg.namaBendahara()
+        );
+    }
+
+    public ThermalDisbursementReceiptData fromActiveLoanKk(
+            ActiveLoanItem loan, Member member, LocalDate fallbackDate
+    ) {
+        int noAnggota = member != null ? member.noAnggota().value() : 0;
+        String nama = member != null ? member.nama() : "-";
+        return fromActiveLoanKk(loan, noAnggota, nama, fallbackDate);
+    }
+
+    public ThermalDisbursementReceiptData fromActiveLoanKk(
+            ActiveLoanItem loan, int noAnggota, String namaAnggota, LocalDate fallbackDate
+    ) {
+        ThermalPrinterConfig cfg = loadConfig();
+        LocalDate payDate = loan.tglRealisasi() != null ? loan.tglRealisasi()
+                : (fallbackDate != null ? fallbackDate : LocalDate.now());
+        Money pokok = loan.pokokAwal() == null ? Money.ZERO : loan.pokokAwal();
+        int tenor = Math.max(1, loan.tenorBulan());
+        Money angsPokok = (loan.atbBulanan() != null && loan.atbBulanan().isPositive())
+                ? loan.atbBulanan()
+                : Money.of(Math.round((double) pokok.rupiah() / tenor));
+        Money bungaBln = Money.of(Math.round(pokok.rupiah() * (loan.sukuBungaPersen() / 100.0)));
+        return new ThermalDisbursementReceiptData(
+                ThermalDisbursementReceiptData.formatDefaultNoSurat(loan.noPk(), payDate),
+                loan.noPk(),
+                payDate,
+                payDate.plusDays(1),
+                noAnggota,
+                namaAnggota,
+                pokok,
+                tenor,
+                ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(payDate),
+                angsPokok,
+                loan.sukuBungaPersen(),
+                bungaBln,
+                "Sumbawa Besar",
+                cfg.namaKetua(),
                 cfg.namaBendahara()
         );
     }

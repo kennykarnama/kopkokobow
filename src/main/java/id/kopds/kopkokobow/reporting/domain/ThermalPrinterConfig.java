@@ -8,8 +8,13 @@ public record ThermalPrinterConfig(
         int defaultCopies,
         boolean showAll11Items,
         boolean autoCut,
-        String namaBendahara
+        String namaBendahara,
+        int defaultKkCopies,
+        String namaKetua
 ) {
+    public static final String DEFAULT_BENDAHARA = "I Dewa Putu Ariyoga";
+    public static final String DEFAULT_KETUA = "I Gede Suweca";
+
     public enum ConnectionMode {
         USB_OS("USB / Driver Windows (ESC/POS)"),
         LAN_TCP("LAN / Jaringan (TCP Port 9100)"),
@@ -26,6 +31,20 @@ public record ThermalPrinterConfig(
         }
     }
 
+    public ThermalPrinterConfig(
+            ConnectionMode mode,
+            String usbPrinterName,
+            String lanHost,
+            int lanPort,
+            int defaultCopies,
+            boolean showAll11Items,
+            boolean autoCut,
+            String namaBendahara
+    ) {
+        this(mode, usbPrinterName, lanHost, lanPort, defaultCopies, showAll11Items, autoCut,
+                namaBendahara, defaultCopies, DEFAULT_KETUA);
+    }
+
     public static ThermalPrinterConfig defaults() {
         return new ThermalPrinterConfig(
                 ConnectionMode.USB_OS,
@@ -35,7 +54,9 @@ public record ThermalPrinterConfig(
                 2,
                 true,
                 true,
-                "I Dewa Putu Ariyoga"
+                DEFAULT_BENDAHARA,
+                2,
+                DEFAULT_KETUA
         );
     }
 
@@ -46,6 +67,9 @@ public record ThermalPrinterConfig(
         if (lanPort <= 0 || lanPort > 65535) lanPort = 9100;
         if (defaultCopies < 1) defaultCopies = 1;
         if (defaultCopies > 3) defaultCopies = 3;
-        if (namaBendahara == null || namaBendahara.isBlank()) namaBendahara = "I Dewa Putu Ariyoga";
+        if (namaBendahara == null || namaBendahara.isBlank()) namaBendahara = DEFAULT_BENDAHARA;
+        if (defaultKkCopies < 1) defaultKkCopies = 1;
+        if (defaultKkCopies > 5) defaultKkCopies = 5;
+        if (namaKetua == null || namaKetua.isBlank()) namaKetua = DEFAULT_KETUA;
     }
 }

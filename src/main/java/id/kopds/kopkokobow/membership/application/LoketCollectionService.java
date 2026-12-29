@@ -45,6 +45,10 @@ public class LoketCollectionService {
         this.policyService = policyService;
     }
 
+    public List<ActiveLoanItem> findLoansByJournalId(Long journalId) {
+        return loketRepository.findLoansByJournalId(journalId);
+    }
+
     public LoketMemberContext loadMemberContext(Long memberId, int fiscalYear) {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new DomainException("Anggota tidak ditemukan."));

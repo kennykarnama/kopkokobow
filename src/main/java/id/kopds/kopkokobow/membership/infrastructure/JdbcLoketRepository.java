@@ -76,6 +76,24 @@ public class JdbcLoketRepository implements LoketRepository {
     }
 
     @Override
+    public List<ActiveLoanItem> findLoansByJournalId(Long journalId) {
+        if (journalId == null) {
+            return List.of();
+        }
+        return jdbc.sql("""
+                SELECT DISTINCT l.id, l.no_pk, l.loan_type, l.pokok_awal, l.tgl_realisasi, l.tenor_bulan,
+                                l.suku_bunga_persen, l.atb_bulanan, l.sisa_pokok, l.status
+                FROM loan_payments lp
+                JOIN loans l ON l.id = lp.loan_id
+                WHERE lp.journal_id = :jid AND lp.status = 'POSTED'
+                ORDER BY l.id ASC
+                """)
+                .param("jid", journalId)
+                .query(this::mapLoan)
+                .list();
+    }
+
+    @Override
     public Optional<ActiveLoanItem> findLoanById(Long loanId) {
         return jdbc.sql("""
                 SELECT id, no_pk, loan_type, pokok_awal, tgl_realisasi, tenor_bulan,

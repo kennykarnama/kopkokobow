@@ -3,6 +3,8 @@ package id.kopds.kopkokobow.reporting.infrastructure;
 import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData;
 import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData.SettlementDirection;
 import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData.SettledLoanLine;
+import id.kopds.kopkokobow.reporting.domain.ThermalDisbursementReceiptData;
+import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig;
 import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
 import id.kopds.kopkokobow.shared.domain.Money;
 import org.slf4j.Logger;
@@ -41,6 +43,13 @@ public class EscPosReceiptFormatter {
             "LEMBAR 1: PENYETOR",
             "LEMBAR 2: BENDAHARA",
             "LEMBAR 3: SEKRETARIS"
+    };
+    private static final String[] KK_COPY_LABELS = {
+            "LEMBAR 1: PENERIMA",
+            "LEMBAR 2: BENDAHARA",
+            "LEMBAR 3: SEKRETARIS",
+            "LEMBAR 4: BADAN PENGAWAS",
+            "LEMBAR 5: KETUA KOPERASI"
     };
 
     private static final byte[] CMD_INIT = {0x1B, 0x40};
@@ -99,6 +108,12 @@ public class EscPosReceiptFormatter {
     }
 
     public String formatPlainTextPreview(ThermalReceiptData data, int copyNumber, boolean showAll11Items) {
+        return formatKmHeaderForPreview(data, showAll11Items)
+                + "\n\n\n"
+                + formatKmFooterForPreview(data, copyNumber);
+    }
+
+    public String formatKmHeaderForPreview(ThermalReceiptData data, boolean showAll11Items) {
         StringBuilder sb = new StringBuilder();
         sb.append(center("KOPERASI SIMPAN PINJAM DANA HIDUP SEJAHTERA")).append('\n');
         sb.append(center("JL. YOS SUDARSO NO.25 RT/RW 17/05 SEKETENG")).append('\n');
@@ -131,9 +146,14 @@ public class EscPosReceiptFormatter {
             sb.append(w).append('\n');
         }
         sb.append('\n');
-        sb.append(center("Bendahara,")).append("\n\n\n");
+        sb.append(center("Bendahara,"));
+        return sb.toString();
+    }
+
+    public String formatKmFooterForPreview(ThermalReceiptData data, int copyNumber) {
+        StringBuilder sb = new StringBuilder();
         String bendahara = (data.namaBendahara() == null || data.namaBendahara().isBlank())
-                ? "I Dewa Putu Ariyoga" : data.namaBendahara().trim();
+                ? ThermalPrinterConfig.DEFAULT_BENDAHARA : data.namaBendahara().trim();
         sb.append(center(sanitize(bendahara))).append('\n');
         sb.append(LINE_DASH).append('\n');
         sb.append(center("[" + copyLabel(copyNumber) + "]")).append('\n');
@@ -193,22 +213,312 @@ public class EscPosReceiptFormatter {
         writeln(out, "");
         write(out, CMD_ALIGN_CENTER);
         writeln(out, "Bendahara,");
-        writeln(out, "");
-        writeln(out, "");
-        writeln(out, "");
+        byte[] sigStamp = ReceiptSignatureStampHelper.getKmSigStampEscPos();
+        if (sigStamp.length > 0) {
+            write(out, sigStamp);
+        } else {
+            writeln(out, "");
+            writeln(out, "");
+            writeln(out, "");
+        }
         write(out, CMD_BOLD_ON);
         String bendahara = (data.namaBendahara() == null || data.namaBendahara().isBlank())
-                ? "I Dewa Putu Ariyoga" : data.namaBendahara().trim();
+                ? ThermalPrinterConfig.DEFAULT_BENDAHARA : data.namaBendahara().trim();
         writeln(out, sanitize(bendahara));
         write(out, CMD_BOLD_OFF);
         writeln(out, LINE_DASH);
         writeln(out, "[" + copyLabel(copyNumber) + "]");
     }
 
+    public static String kkCopyLabel(int copyNumber) {
+        int idx = Math.max(0, Math.min(KK_COPY_LABELS.length - 1, copyNumber - 1));
+        return KK_COPY_LABELS[idx];
+    }
+
+    public byte[] formatDisbursementBytes(ThermalDisbursementReceiptData data, int copies, boolean autoCut) {
+        int safeCopies = Math.max(1, Math.min(5, copies));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        write(out, CMD_INIT);
+        appendDisbursementCopies(out, data, safeCopies, autoCut);
+        return out.toByteArray();
+    }
+
+    public byte[] formatCombinedKmAndKkBytes(
+            ThermalReceiptData kmData,
+            int kmCopies,
+            boolean showAll11Items,
+            ThermalDisbursementReceiptData kkData,
+            int kkCopies,
+            boolean autoCut
+    ) {
+        int safeKmCopies = Math.max(1, Math.min(3, kmCopies));
+        int safeKkCopies = Math.max(1, Math.min(5, kkCopies));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        write(out, CMD_INIT);
+        for (int c = 1; c <= safeKmCopies; c++) {
+            writeCopyBytes(out, kmData, c, showAll11Items);
+            if (autoCut) {
+                write(out, "\n\n\n\n".getBytes(StandardCharsets.US_ASCII));
+                write(out, CMD_FEED_CUT);
+            } else {
+                write(out, "\n\n\n".getBytes(StandardCharsets.US_ASCII));
+            }
+        }
+        appendDisbursementCopies(out, kkData, safeKkCopies, autoCut);
+        return out.toByteArray();
+    }
+
+    private void appendDisbursementCopies(
+            ByteArrayOutputStream out, ThermalDisbursementReceiptData data, int safeCopies, boolean autoCut
+    ) {
+        for (int c = 1; c <= safeCopies; c++) {
+            writeDisbursementCopyBytes(out, data, c);
+            if (autoCut) {
+                write(out, "\n\n\n\n".getBytes(StandardCharsets.US_ASCII));
+                write(out, CMD_FEED_CUT);
+            } else {
+                write(out, "\n\n\n".getBytes(StandardCharsets.US_ASCII));
+            }
+        }
+    }
+
+    public String formatDisbursementPreview(ThermalDisbursementReceiptData data, int copyNumber) {
+        StringBuilder sb = new StringBuilder();
+        appendDisbursementTopSection(sb, data);
+        String kota = nonBlank(data.kotaTtd(), "Sumbawa Besar");
+        String tglTtd = ThermalDisbursementReceiptData.formatIndonesianDate(data.tglPembayaran());
+        sb.append(rightAlign(kota + ", " + tglTtd)).append('\n');
+        sb.append(twoColCenter("Ketua,", "Bendahara,")).append("\n\n\n\n");
+        appendDisbursementBottomSection(sb, data, copyNumber);
+        return sb.toString();
+    }
+
+    public String formatDisbursementHeaderForPreview(ThermalDisbursementReceiptData data) {
+        StringBuilder sb = new StringBuilder();
+        appendDisbursementTopSection(sb, data);
+        String kota = nonBlank(data.kotaTtd(), "Sumbawa Besar");
+        String tglTtd = ThermalDisbursementReceiptData.formatIndonesianDate(data.tglPembayaran());
+        sb.append(rightAlign(kota + ", " + tglTtd)).append('\n');
+        sb.append(twoColCenter("Ketua,", "Bendahara,"));
+        return sb.toString();
+    }
+
+    public String formatDisbursementFooterForPreview(ThermalDisbursementReceiptData data, int copyNumber) {
+        StringBuilder sb = new StringBuilder();
+        appendDisbursementBottomSection(sb, data, copyNumber);
+        return sb.toString();
+    }
+
+    private void writeDisbursementCopyBytes(
+            ByteArrayOutputStream out, ThermalDisbursementReceiptData data, int copyNumber
+    ) {
+        String noSurat = sanitize(nonBlank(data.noSurat(),
+                ThermalDisbursementReceiptData.formatDefaultNoSurat(data.noPk(), data.tglPembayaran())));
+        // Authentic old blanko letterhead — NO top raster logo
+        write(out, CMD_ALIGN_CENTER);
+        write(out, CMD_BOLD_ON);
+        writeln(out, "KOPERASI DHARMA SENTANA");
+        writeln(out, "BANJAR SUKA DUKA");
+        write(out, CMD_BOLD_OFF);
+        writeln(out, "RT.17/RW.05 Kel. Seketeng SUMBAWA BESAR");
+        writeln(out, LINE_EQ);
+        write(out, CMD_BOLD_ON);
+        write(out, CMD_DBL_HEIGHT_ON);
+        writeln(out, "BUKTI PENGELUARAN UANG KAS");
+        write(out, CMD_NORMAL_SIZE);
+        writeln(out, clampLine("MODEL : KK  |  NO. " + noSurat));
+        write(out, CMD_BOLD_OFF);
+        writeln(out, LINE_DASH);
+
+        write(out, CMD_ALIGN_LEFT);
+        writeln(out, kvLine("Tanggal Pembayaran", formatDate(data.tglPembayaran())));
+        writeln(out, kvLine("Tanggal Pembukuan ", formatDate(data.tglPembukuan())));
+        writeln(out, kvLine("Paraf             ", "_______________"));
+        if (data.noPk() != null && !data.noPk().isBlank()) {
+            writeln(out, kvLine("No. PK            ", sanitize(data.noPk())));
+        }
+        writeln(out, LINE_DASH);
+
+        StringBuilder items = new StringBuilder();
+        appendDisbursementItems(items, data);
+        write(out, items.toString().getBytes(StandardCharsets.US_ASCII));
+
+        writeln(out, LINE_EQ);
+        write(out, CMD_BOLD_ON);
+        writeln(out, pairLine("   TOTAL / BULAN", "Rp. " + data.totalAngsuranBulanan().formatPlain()));
+        write(out, CMD_BOLD_OFF);
+        writeln(out, LINE_EQ);
+
+        String kota = nonBlank(data.kotaTtd(), "Sumbawa Besar");
+        String tglTtd = ThermalDisbursementReceiptData.formatIndonesianDate(data.tglPembayaran());
+        writeln(out, rightAlign(kota + ", " + tglTtd));
+        writeln(out, twoColCenter("Ketua,", "Bendahara,"));
+
+        byte[] sigStamp = ReceiptSignatureStampHelper.getKkSigStampEscPos();
+        if (sigStamp.length > 0) {
+            write(out, CMD_ALIGN_CENTER);
+            write(out, sigStamp);
+        } else {
+            writeln(out, "");
+            writeln(out, "");
+            writeln(out, "");
+        }
+
+        write(out, CMD_ALIGN_LEFT);
+        write(out, CMD_BOLD_ON);
+        String ketua = sanitize(nonBlank(data.namaKetua(), ThermalPrinterConfig.DEFAULT_KETUA));
+        String bendahara = sanitize(nonBlank(data.namaBendahara(), ThermalPrinterConfig.DEFAULT_BENDAHARA));
+        writeln(out, twoColCenter(ketua, bendahara));
+        write(out, CMD_BOLD_OFF);
+        writeln(out, "");
+        write(out, CMD_ALIGN_CENTER);
+        writeln(out, "Penerima,");
+        writeln(out, "");
+        writeln(out, "");
+        writeln(out, "");
+        write(out, CMD_BOLD_ON);
+        writeln(out, clampLine(sanitize(nonBlank(data.namaAnggota(), "-"))));
+        write(out, CMD_BOLD_OFF);
+        write(out, CMD_ALIGN_LEFT);
+        writeln(out, LINE_DASH);
+        writeln(out, "CATATAN :");
+        writeln(out, "- Lembar 1 Penerima");
+        writeln(out, "- Lembar 2 Bendahara");
+        writeln(out, "- Lembar 3 Sekretaris");
+        writeln(out, "- Lembar 4 Badan Pengawas");
+        writeln(out, "- Lembar 5 Ketua Koperasi");
+        writeln(out, LINE_DASH);
+        write(out, CMD_ALIGN_CENTER);
+        writeln(out, "[" + kkCopyLabel(copyNumber) + "]");
+    }
+
+    private void appendDisbursementTopSection(StringBuilder sb, ThermalDisbursementReceiptData data) {
+        String noSurat = sanitize(nonBlank(data.noSurat(),
+                ThermalDisbursementReceiptData.formatDefaultNoSurat(data.noPk(), data.tglPembayaran())));
+        sb.append(center("KOPERASI DHARMA SENTANA")).append('\n');
+        sb.append(center("BANJAR SUKA DUKA")).append('\n');
+        sb.append(center("RT.17/RW.05 Kel. Seketeng SUMBAWA BESAR")).append('\n');
+        sb.append(LINE_EQ).append('\n');
+        sb.append(center("BUKTI PENGELUARAN UANG KAS")).append('\n');
+        sb.append(center("MODEL : KK  |  NO. " + noSurat)).append('\n');
+        sb.append(LINE_DASH).append('\n');
+        sb.append(kvLine("Tanggal Pembayaran", formatDate(data.tglPembayaran()))).append('\n');
+        sb.append(kvLine("Tanggal Pembukuan ", formatDate(data.tglPembukuan()))).append('\n');
+        sb.append(kvLine("Paraf             ", "_______________")).append('\n');
+        if (data.noPk() != null && !data.noPk().isBlank()) {
+            sb.append(kvLine("No. PK            ", sanitize(data.noPk()))).append('\n');
+        }
+        sb.append(LINE_DASH).append('\n');
+        appendDisbursementItems(sb, data);
+        sb.append(LINE_EQ).append('\n');
+        sb.append(pairLine("   TOTAL / BULAN", "Rp. " + data.totalAngsuranBulanan().formatPlain())).append('\n');
+        sb.append(LINE_EQ).append('\n');
+    }
+
+    private void appendDisbursementBottomSection(
+            StringBuilder sb, ThermalDisbursementReceiptData data, int copyNumber
+    ) {
+        String ketua = sanitize(nonBlank(data.namaKetua(), ThermalPrinterConfig.DEFAULT_KETUA));
+        String bendahara = sanitize(nonBlank(data.namaBendahara(), ThermalPrinterConfig.DEFAULT_BENDAHARA));
+        sb.append(twoColCenter(ketua, bendahara)).append('\n');
+        sb.append('\n');
+        sb.append(center("Penerima,")).append("\n\n\n");
+        sb.append(center(sanitize(nonBlank(data.namaAnggota(), "-")))).append('\n');
+        sb.append(LINE_DASH).append('\n');
+        sb.append("CATATAN :\n");
+        sb.append("- Lembar 1 Penerima\n");
+        sb.append("- Lembar 2 Bendahara\n");
+        sb.append("- Lembar 3 Sekretaris\n");
+        sb.append("- Lembar 4 Badan Pengawas\n");
+        sb.append("- Lembar 5 Ketua Koperasi\n");
+        sb.append(LINE_DASH).append('\n');
+        sb.append(center("[" + kkCopyLabel(copyNumber) + "]")).append('\n');
+    }
+
+    private void appendDisbursementItems(StringBuilder sb, ThermalDisbursementReceiptData d) {
+        Money pokok = safeMoney(d.pokokPinjaman());
+        Money angsPokok = safeMoney(d.angsuranPokok());
+        Money bunga = safeMoney(d.bungaBulanan());
+        String mulai = nonBlank(d.mulaiDiangsurBulan(),
+                ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(d.tglPembayaran()));
+        String pctStr = ThermalDisbursementReceiptData.formatPercentPlain(d.bungaPersen());
+        String penerimaLine = d.noAnggota() > 0
+                ? String.format("#%03d %s", d.noAnggota(), sanitize(nonBlank(d.namaAnggota(), "-")))
+                : sanitize(nonBlank(d.namaAnggota(), "-"));
+
+        for (String line : wrap("1. Diberikan Pinjaman Uang/Membeli Barang Kepada:", WIDTH)) {
+            sb.append(line).append('\n');
+        }
+        for (String line : wrap(penerimaLine, WIDTH - 3)) {
+            sb.append("   ").append(line).append('\n');
+        }
+
+        sb.append(kvLine("2. Banyaknya Uang", "Rp. " + pokok.formatPlain())).append('\n');
+        List<String> terbLines = wrap(d.terbilang(), WIDTH - 14);
+        for (int i = 0; i < terbLines.size(); i++) {
+            String prefix = (i == 0) ? "   Terbilang: " : "              ";
+            sb.append(clampLine(prefix + terbLines.get(i))).append('\n');
+        }
+
+        sb.append("3. Untuk Pembayaran :\n");
+        for (String line : wrap("Atas pinjaman uang dan atau membeli barang selama : " + d.tenorBulan() + " bulan", WIDTH - 3)) {
+            sb.append("   ").append(line).append('\n');
+        }
+
+        for (String line : wrap("4. Terhitung mulai diangsur Pokok Pinjaman + Bunga/Jasa Pinjaman Bulan : " + mulai, WIDTH)) {
+            sb.append(line).append('\n');
+        }
+
+        for (String line : wrap("5. Pokok Pinjaman Uang Rp. " + pokok.formatPlain(), WIDTH)) {
+            sb.append(line).append('\n');
+        }
+        sb.append(clampLine("   dibagi " + d.tenorBulan() + " bulan,")).append('\n');
+        sb.append(pairLine("   Angsuran Pokok", "Rp. " + angsPokok.formatPlain())).append('\n');
+
+        for (String line : wrap("6. Pokok Pinjaman Uang Rp. " + pokok.formatPlain(), WIDTH)) {
+            sb.append(line).append('\n');
+        }
+        sb.append(clampLine("   dikali " + pctStr + " per %,")).append('\n');
+        sb.append(pairLine("   Bunga/Jasa", "Rp. " + bunga.formatPlain())).append('\n');
+
+        sb.append(LINE_DASH).append('\n');
+        for (String line : wrap("7. Jumlah yang harus dibayar setiap bulan sampai lunas :", WIDTH)) {
+            sb.append(line).append('\n');
+        }
+    }
+
+    private String formatDate(java.time.LocalDate d) {
+        return d == null ? "-" : d.format(DATE_FMT);
+    }
+
+    private String clampLine(String s) {
+        String clean = sanitize(s);
+        return clean.length() <= WIDTH ? clean : clean.substring(0, WIDTH);
+    }
+
+    private String rightAlign(String text) {
+        String s = sanitize(text);
+        if (s.length() >= WIDTH) return s.substring(0, WIDTH);
+        return " ".repeat(WIDTH - s.length()) + s;
+    }
+
+    private String twoColCenter(String left, String right) {
+        int colW = WIDTH / 2;
+        return centerIn(left, colW) + centerIn(right, WIDTH - colW);
+    }
+
+    private String centerIn(String text, int colWidth) {
+        String s = sanitize(text);
+        if (s.length() >= colWidth) return s.substring(0, colWidth);
+        int leftPad = (colWidth - s.length()) / 2;
+        int rightPad = colWidth - s.length() - leftPad;
+        return " ".repeat(leftPad) + s + " ".repeat(rightPad);
+    }
+
     private void appendItemLines(StringBuilder sb, ThermalReceiptData d, boolean all) {
         addMoneyItem(sb, "1. Simpanan Pokok", d.simpananPokok(), "", all);
         addMoneyItem(sb, "2. Simpanan Wajib", d.simpananWajib(), "", all);
-        addMoneyItem(sb, "3. Asuransi Jiwa / APJAK", d.apjak(), "", all);
+        addMoneyItem(sb, "3. Dana Cadangan Resiko P.J.A.K", d.apjak(), "", all);
         addMoneyItem(sb, "4. Angsuran Pokok Pinj.", d.angsuranPokok(), "", all);
         addMoneyItem(sb, "5. Bunga / Jasa Pinj.", d.angsuranBunga(), "", all);
         addMoneyItem(sb, "6. Pot. Adm Pinjaman", d.potonganAdm(), fmtPct(d.admPersen()), all);
