@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.4.1](https://github.com/kennykarnama/kopkokobow/compare/v1.4.0...v1.4.1) (2026-12-29)
+
+### Bug Fixes
+
+* **loket:** include LOAN_PAYMENT journals in member recent receipt history ([b6bff4f](https://github.com/kennykarnama/kopkokobow/commit/b6bff4f4556322d441664477a05f15c9e3e3e1a6))
+
 ## [1.4.0](https://github.com/kennykarnama/kopkokobow/compare/v1.3.0...v1.4.0) (2026-12-29)
 
 ### Features
