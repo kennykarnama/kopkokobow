@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## 1.2.0 (2026-12-29)
+
+### Features
+
+* **migration:** enhance Excel migration pipeline, Pihak III parser, opening balance adjustment & CLI runner ([#2](https://github.com/kennykarnama/kopkokobow/issues/2)) ([c0720ce](https://github.com/kennykarnama/kopkokobow/commit/c0720ce9dd3092098bbc0a1c213540f5060792ba))
+
 ## 1.1.0 (2026-12-28)
 
 ### Features
