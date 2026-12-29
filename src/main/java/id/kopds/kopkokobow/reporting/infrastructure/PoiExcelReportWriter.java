@@ -11,7 +11,12 @@ import id.kopds.kopkokobow.reporting.domain.DaftarPeminjamRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolHutangRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolIuranRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolWajibRow;
+import id.kopds.kopkokobow.reporting.domain.LaporanPosisiKeuanganSnapshot;
+import id.kopds.kopkokobow.reporting.domain.LaporanPosisiKeuanganSnapshot.LpkRow;
 import id.kopds.kopkokobow.reporting.domain.MonthPayStatus;
+import id.kopds.kopkokobow.reporting.domain.NeracaLajurReport;
+import id.kopds.kopkokobow.reporting.domain.NeracaLajurReport.NeracaLajurRow;
+import id.kopds.kopkokobow.reporting.domain.NominatifKomparadorRow;
 import id.kopds.kopkokobow.reporting.domain.NominatifSimpananRow;
 import id.kopds.kopkokobow.reporting.domain.NominatifUtangRow;
 import id.kopds.kopkokobow.reporting.domain.TabelarisRow;
@@ -70,6 +75,10 @@ public class PoiExcelReportWriter {
     };
 
     public byte[] exportPhuNeraca(int fy, PhuSnapshot phu, NeracaSnapshot neraca) {
+        return exportPhuNeraca(fy, phu, neraca, null);
+    }
+
+    public byte[] exportPhuNeraca(int fy, PhuSnapshot phu, NeracaSnapshot neraca, LaporanPosisiKeuanganSnapshot lpk) {
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Styles st = new Styles(wb);
 
@@ -91,32 +100,269 @@ public class PoiExcelReportWriter {
             totalRow(sPhu, r, "SHU Tahun Berjalan", phu.shuBersih().rupiah(), 2, st);
             autoSize(sPhu, 3);
 
-            // Sheet 2: Neraca
+            // Sheet 2: Neraca (official 8-column side-by-side comparative LPK when provided)
             Sheet sNer = wb.createSheet("Neraca");
             r = 0;
-            titleRow(sNer, r++, "KOPERASI DANA HIDUP SEJAHTERA — NERACA TA " + fy, st);
-            r++;
-            headerRow(sNer, r++, new String[]{"Kode", "Nama Akun", "Saldo (Rp)"}, st);
-            for (AccountLine l : neraca.assets()) {
-                dataRow(sNer, r++, l.code(), l.name(), l.balance().rupiah(), st);
+            if (lpk != null) {
+                titleRow(sNer, r++, "Laporan Posisi Keuangan Koperasi Dana Hidup Sejahtera Tahun Buku " + fy, st);
+                sNer.addMergedRegion(new CellRangeAddress(0, 0, 0, 7));
+                r++;
+                headerRow(sNer, r++, new String[]{
+                        "No", "Aktiva", lpk.currentLabel(), lpk.priorLabel(),
+                        "No", "Pasiva", lpk.currentLabel(), lpk.priorLabel()
+                }, st);
+
+                List<LpkRow> aktRows = lpk.aktivaRows();
+                List<LpkRow> pasRows = lpk.pasivaRows();
+                int maxRows = Math.max(aktRows.size(), pasRows.size());
+                for (int i = 0; i < maxRows; i++) {
+                    Row row = sNer.createRow(r++);
+                    writeLpkHalfExcel(row, 0, i < aktRows.size() ? aktRows.get(i) : null, st);
+                    writeLpkHalfExcel(row, 4, i < pasRows.size() ? pasRows.get(i) : null, st);
+                }
+
+                Row totRow = sNer.createRow(r++);
+                int totExcelRow = r;
+                Cell aTotLbl = totRow.createCell(1); aTotLbl.setCellValue("Jumlah Total Aktiva"); aTotLbl.setCellStyle(st.totalLabel);
+                numCell(totRow, 2, lpk.totalAktiva().rupiah(), st.totalMoney);
+                numCell(totRow, 3, lpk.priorTotalAktiva().rupiah(), st.totalMoney);
+                Cell pTotLbl = totRow.createCell(5); pTotLbl.setCellValue("Jumlah Total Pasiva"); pTotLbl.setCellStyle(st.totalLabel);
+                numCell(totRow, 6, lpk.totalPasiva().rupiah(), st.totalMoney);
+                numCell(totRow, 7, lpk.priorTotalPasiva().rupiah(), st.totalMoney);
+
+                Row memoRow = sNer.createRow(r++);
+                int memoExcelRow = r;
+                memoRow.createCell(1).setCellValue("Nilai Penyusutan Barang");
+                numCell(memoRow, 2, lpk.nilaiPenyusutanMemo().rupiah(), st.money);
+                numCell(memoRow, 3, lpk.nilaiPenyusutanMemo().rupiah(), st.money);
+                memoRow.createCell(5).setCellValue("Nilai Penyusutan Barang");
+                numCell(memoRow, 6, lpk.nilaiPenyusutanMemo().rupiah(), st.money);
+                numCell(memoRow, 7, lpk.nilaiPenyusutanMemo().rupiah(), st.money);
+
+                Row grRow = sNer.createRow(r);
+                Cell aGrLbl = grRow.createCell(1); aGrLbl.setCellValue("Jumlah"); aGrLbl.setCellStyle(st.totalLabel);
+                formulaCell(grRow, 2, "C" + totExcelRow + "+C" + memoExcelRow, st.totalMoney);
+                formulaCell(grRow, 3, "D" + totExcelRow + "+D" + memoExcelRow, st.totalMoney);
+                Cell pGrLbl = grRow.createCell(5); pGrLbl.setCellValue("Jumlah"); pGrLbl.setCellStyle(st.totalLabel);
+                formulaCell(grRow, 6, "G" + totExcelRow + "+G" + memoExcelRow, st.totalMoney);
+                formulaCell(grRow, 7, "H" + totExcelRow + "+H" + memoExcelRow, st.totalMoney);
+                autoSize(sNer, 8);
+            } else {
+                titleRow(sNer, r++, "KOPERASI DANA HIDUP SEJAHTERA — NERACA TA " + fy, st);
+                r++;
+                headerRow(sNer, r++, new String[]{"Kode", "Nama Akun", "Saldo (Rp)"}, st);
+                for (AccountLine l : neraca.assets()) {
+                    dataRow(sNer, r++, l.code(), l.name(), l.balance().rupiah(), st);
+                }
+                totalRow(sNer, r++, "TOTAL AKTIVA", neraca.totalAktiva().rupiah(), 2, st);
+                r++;
+                for (AccountLine l : neraca.liabilitiesAndReserves()) {
+                    dataRow(sNer, r++, l.code(), l.name(), l.balance().rupiah(), st);
+                }
+                for (AccountLine l : neraca.equities()) {
+                    dataRow(sNer, r++, l.code(), l.name(), l.balance().rupiah(), st);
+                }
+                totalRow(sNer, r++, "TOTAL PASIVA", neraca.totalPasiva().rupiah(), 2, st);
+                totalRow(sNer, r, "SELISIH (AKTIVA - PASIVA)", neraca.selisih().rupiah(), 2, st);
+                autoSize(sNer, 3);
             }
-            totalRow(sNer, r++, "TOTAL AKTIVA", neraca.totalAktiva().rupiah(), 2, st);
-            r++;
-            for (AccountLine l : neraca.liabilitiesAndReserves()) {
-                dataRow(sNer, r++, l.code(), l.name(), l.balance().rupiah(), st);
-            }
-            for (AccountLine l : neraca.equities()) {
-                dataRow(sNer, r++, l.code(), l.name(), l.balance().rupiah(), st);
-            }
-            totalRow(sNer, r++, "TOTAL PASIVA", neraca.totalPasiva().rupiah(), 2, st);
-            totalRow(sNer, r, "SELISIH (AKTIVA - PASIVA)", neraca.selisih().rupiah(), 2, st);
-            autoSize(sNer, 3);
 
             wb.write(out);
             return out.toByteArray();
         } catch (IOException e) {
             throw new DomainException("Gagal membuat Excel PHU & Neraca: " + e.getMessage());
         }
+    }
+
+    private void writeLpkHalfExcel(Row row, int startCol, LpkRow item, Styles st) {
+        if (item == null) return;
+        Cell cNo = row.createCell(startCol);
+        Cell cLbl = row.createCell(startCol + 1);
+        cNo.setCellValue(item.no() == null ? "" : item.no());
+        cLbl.setCellValue(item.label());
+        if (item.isHeader()) {
+            cNo.setCellStyle(st.groupHeaderCenter);
+            cLbl.setCellStyle(st.groupHeader);
+        } else if (item.isSubtotal()) {
+            cLbl.setCellStyle(st.totalLabel);
+            numCell(row, startCol + 2, item.currentYear().rupiah(), st.totalMoney);
+            numCell(row, startCol + 3, item.priorYear().rupiah(), st.totalMoney);
+        } else if (item.isMemo()) {
+            cLbl.setCellStyle(st.subHeaderItalic);
+        } else {
+            numCell(row, startCol + 2, item.currentYear().rupiah(), st.money);
+            numCell(row, startCol + 3, item.priorYear().rupiah(), st.money);
+        }
+    }
+
+    public byte[] exportNeracaLajur(NeracaLajurReport report) {
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Styles st = new Styles(wb);
+            Sheet s = wb.createSheet("Neraca Lajur");
+            int r = 0;
+            titleRow(s, r++, "NERACA LAJUR KOPERASI DANA HIDUP SEJAHTERA — TA " + report.fiscalYear(), st);
+            s.addMergedRegion(new CellRangeAddress(0, 0, 0, 18));
+            Row h1 = s.createRow(r++);
+            Row h2 = s.createRow(r++);
+            for (int c = 0; c < 19; c++) {
+                h1.createCell(c).setCellStyle(st.headerCenter);
+                h2.createCell(c).setCellStyle(st.headerCenter);
+            }
+            h1.getCell(0).setCellValue("No");
+            h1.getCell(1).setCellValue("Kode");
+            h1.getCell(2).setCellValue("Nama Perkiraan");
+            s.addMergedRegion(new CellRangeAddress(h1.getRowNum(), h2.getRowNum(), 0, 0));
+            s.addMergedRegion(new CellRangeAddress(h1.getRowNum(), h2.getRowNum(), 1, 1));
+            s.addMergedRegion(new CellRangeAddress(h1.getRowNum(), h2.getRowNum(), 2, 2));
+            String[] groups = {"N. Tahun Lalu", "N. Mutasi", "N. Percobaan", "N. Sisa", "N. Penyesuaian", "N. Stlh Disesuaikan", "N. Rugi / Laba", "N. Akhir"};
+            for (int g = 0; g < groups.length; g++) {
+                int col = 3 + g * 2;
+                h1.getCell(col).setCellValue(groups[g]);
+                s.addMergedRegion(new CellRangeAddress(h1.getRowNum(), h1.getRowNum(), col, col + 1));
+                h2.getCell(col).setCellValue("D");
+                h2.getCell(col + 1).setCellValue("K");
+            }
+
+            int firstDataRow = r + 1;
+            for (NeracaLajurRow item : report.rows()) {
+                Row row = s.createRow(r++);
+                row.createCell(0).setCellValue(item.no());
+                row.createCell(1).setCellValue(item.accountCode());
+                row.createCell(2).setCellValue(item.accountName());
+                long[] vals = {
+                        item.laluD().rupiah(), item.laluK().rupiah(),
+                        item.mutasiD().rupiah(), item.mutasiK().rupiah(),
+                        item.percobaanD().rupiah(), item.percobaanK().rupiah(),
+                        item.sisaD().rupiah(), item.sisaK().rupiah(),
+                        item.penyesuaianD().rupiah(), item.penyesuaianK().rupiah(),
+                        item.disesuaikanD().rupiah(), item.disesuaikanK().rupiah(),
+                        item.rugiLabaD().rupiah(), item.rugiLabaK().rupiah(),
+                        item.akhirD().rupiah(), item.akhirK().rupiah()
+                };
+                for (int i = 0; i < vals.length; i++) {
+                    if (vals[i] != 0L) numCell(row, 3 + i, vals[i], st.money);
+                }
+            }
+            int lastDataRow = r;
+            Row subRow = s.createRow(r++);
+            int subExcelRow = r;
+            Cell subLbl = subRow.createCell(2); subLbl.setCellValue("Jumlah"); subLbl.setCellStyle(st.totalLabel);
+            for (int c = 3; c < 19; c++) {
+                String col = CellReference.convertNumToColString(c);
+                formulaCell(subRow, c, "SUM(" + col + firstDataRow + ":" + col + lastDataRow + ")", st.totalMoney);
+            }
+            Row shuRow = s.createRow(r++);
+            int shuExcelRow = r;
+            Cell shuLbl = shuRow.createCell(2); shuLbl.setCellValue("SHU Bersih TA " + report.fiscalYear()); shuLbl.setCellStyle(st.totalLabel);
+            long shu = report.shuBersih().rupiah();
+            if (shu >= 0L) {
+                numCell(shuRow, 15, shu, st.money);
+                numCell(shuRow, 18, shu, st.money);
+            } else {
+                numCell(shuRow, 16, -shu, st.money);
+                numCell(shuRow, 17, -shu, st.money);
+            }
+            Row grRow = s.createRow(r);
+            Cell grLbl = grRow.createCell(2); grLbl.setCellValue("JUMLAH TOTAL"); grLbl.setCellStyle(st.totalLabel);
+            for (int c = 3; c < 19; c++) {
+                String col = CellReference.convertNumToColString(c);
+                if (c >= 15) {
+                    formulaCell(grRow, c, col + subExcelRow + "+" + col + shuExcelRow, st.totalMoney);
+                } else {
+                    formulaCell(grRow, c, col + subExcelRow, st.totalMoney);
+                }
+            }
+            autoSize(s, 19);
+            wb.write(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new DomainException("Gagal membuat Excel Neraca Lajur: " + e.getMessage());
+        }
+    }
+
+    public byte[] exportNominatifKomparador(int fy, List<NominatifKomparadorRow> rows) {
+        DateTimeFormatter df = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Styles st = new Styles(wb);
+            Sheet s = wb.createSheet("Nominatif Pihak III");
+            int r = 0;
+            titleRow(s, r++, "DAFTAR NOMINATIF HUTANG PIHAK III (KOMPARADOR) — TA " + fy, st);
+            s.addMergedRegion(new CellRangeAddress(0, 0, 0, 12));
+            r++;
+            headerRow(s, r++, new String[]{
+                    "No", "Kode Tranche", "Nama Pemodal", "Jenis", "Tgl Mulai", "Tenor",
+                    "Pokok Awal", "Sisa Des " + (fy - 1), "Byr Pokok " + fy, "Byr Bunga " + fy,
+                    "Angs. Ke", "Sisa Des " + fy, "Status"
+            }, st);
+
+            List<NominatifKomparadorRow> co = rows.stream().filter(NominatifKomparadorRow::carryover).toList();
+            List<NominatifKomparadorRow> nw = rows.stream().filter(item -> !item.carryover()).toList();
+            long[] coSum = new long[5];
+            long[] nwSum = new long[5];
+
+            if (!co.isEmpty()) {
+                Row hdr = s.createRow(r++);
+                Cell hc = hdr.createCell(0);
+                hc.setCellValue("I. Pinjaman Carryover (sebelum TA " + fy + ")");
+                hc.setCellStyle(st.sectionHeader);
+                s.addMergedRegion(new CellRangeAddress(hdr.getRowNum(), hdr.getRowNum(), 0, 12));
+                for (NominatifKomparadorRow item : co) {
+                    writeKomparadorExcelRow(s.createRow(r++), item, df, st, coSum);
+                }
+                writeKomparadorTotalRow(s.createRow(r++), "Subtotal Carryover", coSum, st);
+            }
+            if (!nw.isEmpty()) {
+                Row hdr = s.createRow(r++);
+                Cell hc = hdr.createCell(0);
+                hc.setCellValue("II. Pinjaman Baru (TA " + fy + ")");
+                hc.setCellStyle(st.sectionHeader);
+                s.addMergedRegion(new CellRangeAddress(hdr.getRowNum(), hdr.getRowNum(), 0, 12));
+                for (NominatifKomparadorRow item : nw) {
+                    writeKomparadorExcelRow(s.createRow(r++), item, df, st, nwSum);
+                }
+                writeKomparadorTotalRow(s.createRow(r++), "Subtotal Baru TA " + fy, nwSum, st);
+            }
+            long[] grand = new long[5];
+            for (int i = 0; i < 5; i++) grand[i] = coSum[i] + nwSum[i];
+            writeKomparadorTotalRow(s.createRow(r), "JUMLAH SELURUHNYA (" + rows.size() + " tranche)", grand, st);
+            autoSize(s, 13);
+            wb.write(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new DomainException("Gagal membuat Excel Nominatif Pihak III: " + e.getMessage());
+        }
+    }
+
+    private void writeKomparadorExcelRow(Row row, NominatifKomparadorRow item, DateTimeFormatter df, Styles st, long[] sums) {
+        row.createCell(0).setCellValue(item.noUrut());
+        row.createCell(1).setCellValue(item.kodeTranche());
+        row.createCell(2).setCellValue(item.namaPemodal());
+        row.createCell(3).setCellValue(item.jenis());
+        row.createCell(4).setCellValue(item.tglMulai() == null ? "-" : item.tglMulai().format(df));
+        row.createCell(5).setCellValue(item.tenorBulan() + " bln");
+        numCell(row, 6, item.pokokAwal().rupiah(), st.money);
+        if (item.carryover()) numCell(row, 7, item.sisaAwalTahun().rupiah(), st.money); else row.createCell(7).setCellValue("-");
+        numCell(row, 8, item.bayarPokokFy().rupiah(), st.money);
+        numCell(row, 9, item.bayarBungaFy().rupiah(), st.money);
+        row.createCell(10).setCellValue(item.angsuranKe() + "X");
+        numCell(row, 11, item.sisaPokokAkhir().rupiah(), st.money);
+        row.createCell(12).setCellValue(item.status());
+        sums[0] += item.pokokAwal().rupiah();
+        sums[1] += item.sisaAwalTahun().rupiah();
+        sums[2] += item.bayarPokokFy().rupiah();
+        sums[3] += item.bayarBungaFy().rupiah();
+        sums[4] += item.sisaPokokAkhir().rupiah();
+    }
+
+    private void writeKomparadorTotalRow(Row row, String label, long[] sums, Styles st) {
+        Cell lbl = row.createCell(2);
+        lbl.setCellValue(label);
+        lbl.setCellStyle(st.totalLabel);
+        numCell(row, 6, sums[0], st.totalMoney);
+        numCell(row, 7, sums[1], st.totalMoney);
+        numCell(row, 8, sums[2], st.totalMoney);
+        numCell(row, 9, sums[3], st.totalMoney);
+        numCell(row, 11, sums[4], st.totalMoney);
     }
 
     public byte[] exportTabelaris(int fy, Integer month, boolean isMasuk, List<TabelarisRow> rows) {
@@ -262,6 +508,11 @@ public class PoiExcelReportWriter {
     }
 
     public byte[] exportNominatifSimpanan1771V(int fy, List<NominatifSimpananRow> rows) {
+        return exportNominatifSimpanan1771V(fy, rows, null);
+    }
+
+    public byte[] exportNominatifSimpanan1771V(int fy, List<NominatifSimpananRow> rows,
+                                                 ReportingQueryService.UnallocatedDuesDrift drift) {
         int prevFy = fy - 1;
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Styles st = new Styles(wb);
@@ -359,6 +610,18 @@ public class PoiExcelReportWriter {
                 } else {
                     numCell(tot, c, 0L, st.totalMoney);
                 }
+            }
+            if (drift != null && drift.hasDrift()) {
+                int nr = r + 2;
+                Row note = s.createRow(nr);
+                long sumCrp = rows.stream().mapToLong(it -> it.crpjak().rupiah()).sum();
+                long sumWaj = rows.stream().mapToLong(it -> it.wajib().rupiah()).sum();
+                note.createCell(0).setCellValue("Rekonsiliasi Buku Besar (BKM-IUR-ADJ belum dialokasi ke anggota): "
+                        + "CRPJAK +" + drift.crpjakDrift().formatRupiah()
+                        + " (Total GL: " + id.kopds.kopkokobow.shared.domain.Money.of(sumCrp + drift.crpjakDrift().rupiah()).formatRupiah() + "), "
+                        + "Wajib +" + drift.wajibDrift().formatRupiah()
+                        + " (Total GL: " + id.kopds.kopkokobow.shared.domain.Money.of(sumWaj + drift.wajibDrift().rupiah()).formatRupiah() + ").");
+                s.addMergedRegion(new CellRangeAddress(nr, nr, 0, 12));
             }
             autoSize(s, 13);
 

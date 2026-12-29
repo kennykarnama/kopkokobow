@@ -42,6 +42,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -382,7 +383,7 @@ public class ExcelMigrationService {
             long openPokok = isNew ? 0L : m.pokokOpening();
             long openWajib = isNew ? 0L : m.wajibOpening();
             long openSwk = isNew ? 0L : m.swkOpening();
-            long openSkr = isNew ? 0L : (m.sukarelaOpening() + m.sukarelaYtd());
+            long openSkr = isNew ? 0L : m.sukarelaOpening();
             long openCrp = isNew ? 0L : m.crpjakOpening();
             jdbc.sql("""
                     INSERT INTO member_savings (member_id, simpanan_pokok, simpanan_wajib, swk, simpanan_sukarela, crpjak_dauk, updated_at)
@@ -439,6 +440,41 @@ public class ExcelMigrationService {
         postOpeningJournal(fy, openingVoucher, openingAccounts, bundle.sourceLabel(), actor);
         counts.openingVoucherNo = openingVoucher;
         counts.journalCount++;
+
+        // 4b. Post prior-year SHU -> Simpanan Sukarela capitalization separately so Nominatif 1771-V splits (FY-1) vs (FY) accurately
+        List<JournalLine> priorShuLines = new ArrayList<>();
+        long totalPriorShuSkr = 0L;
+        for (MemberSnapshot m : bundle.members()) {
+            if (m.isNewInFiscalYear() || m.sukarelaYtd() <= 0L) continue;
+            Long mid = memberIdByNo.get(m.noAnggota());
+            if (mid == null) continue;
+            totalPriorShuSkr += m.sukarelaYtd();
+            priorShuLines.add(JournalLine.credit(AccountCode.SIMPANAN_SUKARELA.code(), Money.of(m.sukarelaYtd()), mid,
+                    "Kapitalisasi SHU " + (fy - 1) + " ke Sukarela #" + String.format("%03d", m.noAnggota())));
+        }
+        if (totalPriorShuSkr > 0L) {
+            List<JournalLine> capLines = new ArrayList<>();
+            capLines.add(JournalLine.debit(AccountCode.SHU_TAHUN_BERJALAN.code(), Money.of(totalPriorShuSkr), null,
+                    "Kapitalisasi SHU RAT TA " + (fy - 1) + " ke Simpanan Sukarela"));
+            capLines.addAll(priorShuLines);
+            String capVoucher = "RAT-SHU-" + (fy - 1) + "-SUKARELA";
+            accountingService.postJournal(JournalEntry.create(
+                    capVoucher, LocalDate.of(fy, 1, 1), fy, "SHU_PRIOR_CAPITALIZATION",
+                    "Kapitalisasi SHU RAT TA " + (fy - 1) + " ke Simpanan Sukarela (Non-Tunai)",
+                    "SHU_PRIOR", String.valueOf(fy - 1), actor, capLines
+            ));
+            counts.journalCount++;
+            for (MemberSnapshot m : bundle.members()) {
+                if (m.isNewInFiscalYear() || m.sukarelaYtd() <= 0L) continue;
+                Long mid = memberIdByNo.get(m.noAnggota());
+                if (mid == null) continue;
+                jdbc.sql("UPDATE member_savings SET simpanan_sukarela = simpanan_sukarela + :delta, updated_at = :now WHERE member_id = :mid")
+                        .param("delta", m.sukarelaYtd())
+                        .param("now", now)
+                        .param("mid", mid)
+                        .update();
+            }
+        }
 
         // Index Tabelaris months
         Map<Integer, TabelarisMonthBlock> masukByMonth = new HashMap<>();
@@ -835,7 +871,12 @@ public class ExcelMigrationService {
                         final long fBb = bb;
 
                         LiveTrancheState matched = null;
-                        if (fParsed != null) {
+                        if (isLunas) {
+                            matched = liveTranches.stream()
+                                    .filter(t -> t.normLender.equals(normLender) && t.sisaPokok[0] == bp)
+                                    .findFirst().orElse(null);
+                        }
+                        if (matched == null && fParsed != null) {
                             matched = liveTranches.stream()
                                     .filter(t -> t.normLender.equals(normLender)
                                             && t.angsKe[0] + 1 == fParsed
@@ -898,7 +939,7 @@ public class ExcelMigrationService {
 
                         matched.angsKe[0] = angsKe;
                         matched.sisaPokok[0] = Math.max(0L, matched.sisaPokok[0] - bp);
-                        if (isLunas || matched.sisaPokok[0] == 0L) matched.status[0] = "LUNAS";
+                        if (matched.sisaPokok[0] == 0L) matched.status[0] = "LUNAS";
                         jdbc.sql("""
                                 UPDATE komparador_tranches SET angsuran_ke = :ak, sisa_pokok = :sisa, status = :st WHERE id = :tid
                                 """)
@@ -988,21 +1029,65 @@ public class ExcelMigrationService {
                     }
                 }
 
-                // Post any unpaired Komparador interest lines
+                // Post any unpaired Komparador interest lines and link them in komparador_payments
                 for (Map.Entry<String, Long> rem : kompBungaByKey.entrySet()) {
                     long bb = rem.getValue();
                     if (bb <= 0) continue;
+                    String remKey = rem.getKey();
                     String vNo = nextVoucher(fy, month, "BKK-BNG", ++voucherSeq[0]);
-                    accountingService.postJournal(JournalEntry.create(
+                    JournalEntry bj = accountingService.postJournal(JournalEntry.create(
                             vNo, monthEnd, fy, "KOMPARADOR_PAYMENT",
-                            "Pembayaran bunga pinjaman non anggota — " + rem.getKey(),
-                            "KOMPARADOR", rem.getKey(), actor,
+                            "Pembayaran bunga pinjaman non anggota — " + remKey,
+                            "KOMPARADOR", remKey, actor,
                             List.of(
-                                    JournalLine.debit(AccountCode.BEBAN_BUNGA_NON_ANGGOTA.code(), Money.of(bb), null, rem.getKey()),
-                                    JournalLine.credit(AccountCode.KAS_TUNAI.code(), Money.of(bb), null, rem.getKey())
+                                    JournalLine.debit(AccountCode.BEBAN_BUNGA_NON_ANGGOTA.code(), Money.of(bb), null, remKey),
+                                    JournalLine.credit(AccountCode.KAS_TUNAI.code(), Money.of(bb), null, remKey)
                             )
                     ));
                     counts.journalCount++;
+
+                    Matcher tm = TRANCHE_PATTERN.matcher(remKey);
+                    String lenderRaw = remKey;
+                    Integer parsedAngsKe = null;
+                    if (tm.matches()) {
+                        lenderRaw = tm.group(1).trim();
+                        parsedAngsKe = Integer.parseInt(tm.group(2));
+                    }
+                    String canonLender = PoiExcelWorkbookParser.canonicalKomparadorLender(lenderRaw);
+                    String normLender = PoiExcelWorkbookParser.normalizeName(canonLender);
+                    final Integer fParsed = parsedAngsKe;
+
+                    LiveTrancheState matched = null;
+                    if (fParsed != null) {
+                        matched = liveTranches.stream()
+                                .filter(t -> t.normLender.equals(normLender) && t.bungaBulanan == bb && t.angsKe[0] == fParsed)
+                                .findFirst().orElse(null);
+                    }
+                    if (matched == null && fParsed != null) {
+                        matched = liveTranches.stream()
+                                .filter(t -> t.normLender.equals(normLender) && t.bungaBulanan == bb)
+                                .min(Comparator.comparingInt(t -> Math.abs(t.angsKe[0] - fParsed)))
+                                .orElse(null);
+                    }
+                    if (matched == null) {
+                        matched = liveTranches.stream()
+                                .filter(t -> t.normLender.equals(normLender) && t.bungaBulanan == bb)
+                                .findFirst().orElse(null);
+                    }
+                    if (matched != null) {
+                        int angsKe = fParsed != null ? fParsed : matched.angsKe[0];
+                        jdbc.sql("""
+                                INSERT INTO komparador_payments (tranche_id, journal_id, tgl_bayar, angsuran_ke, bayar_pokok, bayar_bunga, status)
+                                VALUES (:tid, :jid, :tgl, :ak, 0, :bb, 'POSTED')
+                                """)
+                                .param("tid", matched.id)
+                                .param("jid", bj.id())
+                                .param("tgl", monthEnd.toString())
+                                .param("ak", angsKe)
+                                .param("bb", bb)
+                                .update();
+                        counts.komparadorPaymentCount++;
+                    }
                 }
             }
         }
@@ -1425,7 +1510,7 @@ public class ExcelMigrationService {
         }
 
         long piutang;
-        long pokok = 0, wajib = 0, swk = 0, sukarela = 0, crpjak = 0;
+        long pokok = 0, wajib = 0, swk = 0, sukarela = 0, crpjak = 0, shuPriorSukarela = 0;
         long komp = 0;
 
         if (bundle.mode() == MigrationMode.FULL_YTD_REPLAY) {
@@ -1435,7 +1520,8 @@ public class ExcelMigrationService {
                 pokok += m.pokokOpening();
                 wajib += m.wajibOpening();
                 swk += m.swkOpening();
-                sukarela += m.sukarelaOpening() + m.sukarelaYtd();
+                sukarela += m.sukarelaOpening();
+                shuPriorSukarela += Math.max(0L, m.sukarelaYtd());
                 crpjak += m.crpjakOpening();
             }
             for (SupplementKomparadorTranche t : bundle.komparadorTranches()) {
@@ -1462,6 +1548,9 @@ public class ExcelMigrationService {
         map.put(AccountCode.SIMPANAN_WAJIB.code(), Money.of(wajib));
         map.put(AccountCode.SIMPANAN_SWK.code(), Money.of(swk));
         map.put(AccountCode.SIMPANAN_SUKARELA.code(), Money.of(sukarela));
+        if (shuPriorSukarela > 0L) {
+            map.merge(AccountCode.SHU_TAHUN_BERJALAN.code(), Money.of(shuPriorSukarela), Money::plus);
+        }
         map.put(AccountCode.CADANGAN_CRPJAK_DAUK.code(), Money.of(crpjak));
         map.put(AccountCode.HUTANG_KOMPARADOR.code(), Money.of(komp));
 

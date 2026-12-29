@@ -35,6 +35,23 @@ class PolicySettingsTest {
     }
 
     @Test
+    void defaultDhsShuRatiosAndProvisionRatesLoadCorrectly() {
+        KoperasiPolicy p = policyService.loadPolicy();
+        assertEquals(20.0, p.shuJasaModal());
+        assertEquals(20.0, p.shuJasaAnggota());
+        assertEquals(40.0, p.shuDanaCadangan());
+        assertEquals(5.0, p.shuDanaPengurus());
+        assertEquals(5.0, p.shuDanaKaryawan());
+        assertEquals(5.0, p.shuDanaPendidikan());
+        assertEquals(2.5, p.shuDanaSosial());
+        assertEquals(2.5, p.shuDanaPembDaerah());
+        assertEquals(0.0, p.shuPenyisihanInsentif());
+        assertEquals(100.0, p.totalShuPercent(), 0.001);
+        assertEquals(0.5, p.shuPphFinalPersen());
+        assertEquals(0.3, p.shuInsentifPpPersen());
+    }
+
+    @Test
     void policyUpdatesPersistAndCrppuScalesByTenor() {
         KoperasiPolicy current = policyService.loadPolicy();
         assertEquals(1.0, current.calculateCrppuPercent(10));

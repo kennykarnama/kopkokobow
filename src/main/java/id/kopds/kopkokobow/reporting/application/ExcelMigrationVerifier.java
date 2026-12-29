@@ -150,13 +150,14 @@ public class ExcelMigrationVerifier {
             liveByNo.put(r.noAnggota(), r);
         }
 
-        List<String> diffs = new ArrayList<>();
-        if (liveRows.size() != bundle.members().size()) {
-            diffs.add("Jumlah anggota berbeda: DB = " + liveRows.size() + ", Excel = " + bundle.members().size());
-        }
+        String crpjakMode = jdbc.sql("SELECT setting_value FROM app_settings WHERE setting_key = 'iuran.crpjak_mode'")
+                .query(String.class).optional().orElse("EQUAL_POOL_SHARE");
+        boolean equalPoolMode = !"AKUMULASI_INDIVIDU".equalsIgnoreCase(crpjakMode.trim());
 
+        List<String> diffs = new ArrayList<>();
         long expCrp = 0, expPok = 0, expWaj = 0, expSwk = 0, expSkr = 0;
         long actCrp = 0, actPok = 0, actWaj = 0, actSwk = 0, actSkr = 0;
+        int expectedActiveCount = 0;
         boolean isReplay = bundle.mode() == MigrationMode.FULL_YTD_REPLAY;
 
         Map<Integer, long[]> ytdDuesByMember = new HashMap<>();
@@ -214,6 +215,10 @@ public class ExcelMigrationVerifier {
                 eSwk = (isNew ? 0L : m.swkOpening()) + ded[0] - ex[2];
                 eSkr = (isNew ? 0L : (m.sukarelaOpening() + m.sukarelaYtd())) + ded[1] - ex[3];
                 eCrp = (isNew ? 0L : m.crpjakOpening()) + dues[1] - ex[4];
+                if (exitByMember.containsKey(m.noAnggota())
+                        && ePok == 0L && eWaj == 0L && eSwk == 0L && eSkr == 0L && eCrp == 0L) {
+                    continue;
+                }
             } else {
                 eCrp = m.crpjakClosing();
                 ePok = m.pokok();
@@ -222,6 +227,7 @@ public class ExcelMigrationVerifier {
                 eSkr = m.sukarelaClosing();
             }
 
+            expectedActiveCount++;
             expCrp += eCrp;
             expPok += ePok;
             expWaj += eWaj;
@@ -239,7 +245,8 @@ public class ExcelMigrationVerifier {
             actSwk += lr.swk().rupiah();
             actSkr += lr.sukarela().rupiah();
 
-            if (lr.crpjak().rupiah() != eCrp
+            boolean crpMismatch = !equalPoolMode && lr.crpjak().rupiah() != eCrp;
+            if (crpMismatch
                     || lr.pokok().rupiah() != ePok
                     || lr.wajib().rupiah() != eWaj
                     || lr.swk().rupiah() != eSwk
@@ -255,10 +262,17 @@ public class ExcelMigrationVerifier {
             }
         }
 
+        if (liveRows.size() != expectedActiveCount) {
+            diffs.add(0, "Jumlah anggota aktif berbeda: DB = " + liveRows.size() + ", Expected = " + expectedActiveCount);
+        }
+        if (equalPoolMode && actCrp != expCrp) {
+            diffs.add("Total pool CRPJAK berbeda: DB = " + Money.of(actCrp).formatRupiah() + ", Expected = " + Money.of(expCrp).formatRupiah());
+        }
+
         boolean ok = diffs.isEmpty();
         long expTot = expPok + expWaj + expSwk + expSkr;
         long actTot = actPok + actWaj + actSwk + actSkr;
-        String summary = bundle.members().size() + " anggota • Total Simpanan (1771-V) "
+        String summary = expectedActiveCount + " anggota aktif • Total Simpanan (1771-V) "
                 + Money.of(actTot).formatRupiah() + " vs Excel " + Money.of(expTot).formatRupiah()
                 + " • CRPJAK " + Money.of(actCrp).formatRupiah() + " vs " + Money.of(expCrp).formatRupiah();
         return new CheckResult(3, "Nominatif Simpanan Anggota (Lampiran 1771-V)", ok, false, summary, diffs);

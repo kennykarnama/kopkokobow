@@ -245,6 +245,8 @@ public class PengaturanImportView extends VerticalLayout {
         NumberField shuSosial = pctNumber("Dana Sosial (%)", p.shuDanaSosial());
         NumberField shuDaerah = pctNumber("Dana Pemb. Daerah Kerja (%)", p.shuDanaPembDaerah());
         NumberField shuInsentif = pctNumber("Penyisihan Insentif P & BP (%)", p.shuPenyisihanInsentif());
+        NumberField shuPphFinal = pctNumber("Tarif PPh Final UMKM (%) — Provisi Pra-SHU", p.shuPphFinalPersen());
+        NumberField shuInsentifPp = pctNumber("Tarif Insentif Pengurus & Pengawas (% Kas Masuk) — Pra-SHU", p.shuInsentifPpPersen());
 
         Runnable refreshShuTotal = () -> {
             double total = nz(shuModal) + nz(shuAnggota) + nz(shuCadangan) + nz(shuPengurus)
@@ -260,7 +262,11 @@ public class PengaturanImportView extends VerticalLayout {
 
         FormLayout f3 = new FormLayout(shuModal, shuAnggota, shuCadangan, shuPengurus, shuKaryawan, shuPendidikan, shuSosial, shuDaerah, shuInsentif);
         f3.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1), new FormLayout.ResponsiveStep("600px", 3));
-        cShu.add(shuHdr, f3);
+        Paragraph provNote = new Paragraph("Provisi Pra-SHU (dihitung sebelum SHU Bersih, tidak termasuk total 100% pembagian SHU):");
+        provNote.getStyle().set("font-size", "0.82rem").set("color", "var(--kop-muted)").set("margin", "0.85rem 0 0.25rem 0");
+        FormLayout f3Prov = new FormLayout(shuPphFinal, shuInsentifPp);
+        f3Prov.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1), new FormLayout.ResponsiveStep("600px", 2));
+        cShu.add(shuHdr, f3, provNote, f3Prov);
 
         Button saveBtn = new Button("Simpan Semua Aturan Koperasi", VaadinIcon.CHECK.create(), e -> {
             try {
@@ -292,7 +298,9 @@ public class PengaturanImportView extends VerticalLayout {
                         nz(shuPendidikan),
                         nz(shuSosial),
                         nz(shuDaerah),
-                        nz(shuInsentif)
+                        nz(shuInsentif),
+                        nz(shuPphFinal),
+                        nz(shuInsentifPp)
                 );
                 policyService.savePolicy(updated);
                 Notification.show("Aturan Koperasi berhasil disimpan!", 3500, Notification.Position.TOP_END)

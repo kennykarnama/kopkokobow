@@ -8,8 +8,13 @@ import id.kopds.kopkokobow.reporting.domain.DaftarPeminjamRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolHutangRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolIuranRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolWajibRow;
+import id.kopds.kopkokobow.reporting.domain.LaporanPosisiKeuanganSnapshot;
+import id.kopds.kopkokobow.reporting.domain.LaporanPosisiKeuanganSnapshot.LpkRow;
 import id.kopds.kopkokobow.reporting.domain.MonthPayStatus;
 import id.kopds.kopkokobow.reporting.domain.MonthlyAttachmentItem;
+import id.kopds.kopkokobow.reporting.domain.NeracaLajurReport;
+import id.kopds.kopkokobow.reporting.domain.NeracaLajurReport.NeracaLajurRow;
+import id.kopds.kopkokobow.reporting.domain.NominatifKomparadorRow;
 import id.kopds.kopkokobow.reporting.domain.NominatifSimpananRow;
 import id.kopds.kopkokobow.reporting.domain.NominatifUtangRow;
 import id.kopds.kopkokobow.reporting.domain.TabelarisRow;
@@ -907,6 +912,10 @@ public class ReportingQueryService {
                 })
                 .list();
 
+        String crpjakMode = jdbc.sql("SELECT setting_value FROM app_settings WHERE setting_key = 'iuran.crpjak_mode'")
+                .query(String.class).optional().orElse("EQUAL_POOL_SHARE");
+        boolean equalPoolMode = !"AKUMULASI_INDIVIDU".equalsIgnoreCase(crpjakMode.trim());
+
         List<NominatifSimpananRow> rows = new ArrayList<>();
         jdbc.sql("""
                 SELECT m.id, COALESCE(m.no_urut, m.no_anggota) AS urut, m.no_anggota, m.nama, m.status,
@@ -922,7 +931,8 @@ public class ReportingQueryService {
                 """)
                 .query((rs, rowNum) -> {
                     String status = rs.getString("status");
-                    if (!isMemberActiveInPeriod(status, rs.getString("tgl_gabung"), rs.getString("tgl_keluar"), fyStart, fyEnd)) {
+                    String tglKeluarStr = rs.getString("tgl_keluar");
+                    if (!isMemberActiveInPeriod(status, rs.getString("tgl_gabung"), tglKeluarStr, fyStart, fyEnd)) {
                         return null;
                     }
                     long mid = rs.getLong("id");
@@ -934,6 +944,13 @@ public class ReportingQueryService {
                     long swkTotalRaw = Math.max(0L, rs.getLong("swk") - after[2]);
                     long skrTotalRaw = Math.max(0L, rs.getLong("sukarela") - after[3]);
                     Money crpjak = Money.of(Math.max(0L, rs.getLong("crpjak") - after[4]));
+
+                    LocalDate keluar = parseDateSafe(tglKeluarStr);
+                    if (keluar != null && !keluar.isAfter(fyEnd)
+                            && pokok.isZero() && wajib.isZero() && swkTotalRaw == 0L
+                            && skrTotalRaw == 0L && crpjak.isZero()) {
+                        return null;
+                    }
 
                     long swkFyRaw = mov[0];
                     Money swkPrev = Money.of(swkTotalRaw - swkFyRaw);
@@ -964,7 +981,408 @@ public class ReportingQueryService {
                     return null;
                 })
                 .list();
+
+        if (equalPoolMode && !rows.isEmpty()) {
+            long totalCrpjak = rows.stream().mapToLong(r -> r.crpjak().rupiah()).sum();
+            int n = rows.size();
+            long baseShare = totalCrpjak / n;
+            long rem = totalCrpjak % n;
+            List<NominatifSimpananRow> pooled = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                NominatifSimpananRow r = rows.get(i);
+                Money equalShare = Money.of(baseShare + (i < rem ? 1L : 0L));
+                pooled.add(new NominatifSimpananRow(
+                        r.noUrut(), r.noAnggota(), r.nama(), r.status(),
+                        equalShare, r.pokok(), r.wajib(),
+                        r.swkPrev(), r.swkFy(), r.swk(),
+                        r.sukarelaPrev(), r.sukarelaFy(), r.sukarela(),
+                        r.total()
+                ));
+            }
+            return pooled;
+        }
         return rows;
+    }
+
+    public record UnallocatedDuesDrift(Money wajibDrift, Money crpjakDrift) {
+        public boolean hasDrift() {
+            return !wajibDrift.isZero() || !crpjakDrift.isZero();
+        }
+    }
+
+    public UnallocatedDuesDrift getUnallocatedDuesDrift(int fiscalYear) {
+        long[] drift = {0L, 0L};
+        jdbc.sql("""
+                SELECT jl.account_code, COALESCE(SUM(jl.credit - jl.debit), 0) AS net_amt
+                FROM journal_lines jl
+                JOIN journals j ON j.id = jl.journal_id
+                WHERE j.fiscal_year = :fy
+                  AND j.status = 'POSTED'
+                  AND j.reference_type = 'DUES_DRIFT_ADJ'
+                  AND jl.account_code IN ('3102', '2201')
+                GROUP BY jl.account_code
+                """)
+                .param("fy", fiscalYear)
+                .query((rs, rowNum) -> {
+                    String code = rs.getString("account_code");
+                    if ("3102".equals(code)) drift[0] += rs.getLong("net_amt");
+                    else if ("2201".equals(code)) drift[1] += rs.getLong("net_amt");
+                    return null;
+                })
+                .list();
+        return new UnallocatedDuesDrift(Money.of(drift[0]), Money.of(drift[1]));
+    }
+
+    public LaporanPosisiKeuanganSnapshot getLaporanPosisiKeuangan(int fiscalYear) {
+        int prevYear = fiscalYear - 1;
+        Map<String, Long> cur = loadSignedBalancesForFy(fiscalYear);
+        long curShu = computeShuFromBalances(cur);
+
+        Long prevNonOpening = jdbc.sql("""
+                SELECT COUNT(*) FROM journals
+                WHERE fiscal_year = :prevFy AND status = 'POSTED' AND journal_type <> 'OPENING_BALANCE'
+                """)
+                .param("prevFy", prevYear).query(Long.class).single();
+        boolean hasPrevFy = prevNonOpening != null && prevNonOpening > 0L;
+
+        Map<String, Long> prev;
+        String priorLabel;
+        if (hasPrevFy) {
+            prev = loadSignedBalancesForFy(prevYear);
+            priorLabel = "31-Dec-" + prevYear;
+        } else {
+            prev = loadOpeningBalancesForFy(fiscalYear);
+            priorLabel = "31-Dec-" + prevYear + " (Saldo Awal)";
+        }
+        long prevShu = computeShuFromBalances(prev);
+
+        Money kasCur = Money.of(cur.getOrDefault("1101", 0L));
+        Money kasPrev = Money.of(prev.getOrDefault("1101", 0L));
+        Money briCur = Money.of(cur.getOrDefault("1102", 0L));
+        Money briPrev = Money.of(prev.getOrDefault("1102", 0L));
+        Money piuCur = Money.of(cur.getOrDefault("1201", 0L));
+        Money piuPrev = Money.of(prev.getOrDefault("1201", 0L));
+        Money jmlHartaLancarCur = kasCur.plus(briCur).plus(piuCur);
+        Money jmlHartaLancarPrev = kasPrev.plus(briPrev).plus(piuPrev);
+
+        List<LpkRow> aktiva = new ArrayList<>();
+        aktiva.add(LpkRow.header("I", "Harta Lancar"));
+        aktiva.add(LpkRow.item("1", "1101", "Kas, Uang Tunai Pada Bendahara", kasCur, kasPrev));
+        aktiva.add(LpkRow.item("2", "1102", "Bank BRI No Rek. 4768-01-006396-53-0", briCur, briPrev));
+        aktiva.add(LpkRow.item("3", "1201", "Sisa Piutang, Pinjaman Anggota", piuCur, piuPrev));
+        aktiva.add(LpkRow.subtotal("Jumlah Harta Lancar", jmlHartaLancarCur, jmlHartaLancarPrev));
+        aktiva.add(LpkRow.header("II", "Investasi Jangka Panjang"));
+        aktiva.add(LpkRow.item("5", null, "Simpanan Pokok Pada ………", Money.ZERO, Money.ZERO));
+        aktiva.add(LpkRow.item("6", null, "Simpanan Wajib Pada ………", Money.ZERO, Money.ZERO));
+        aktiva.add(LpkRow.item("7", null, "Simpanan Sukarela Pada ………", Money.ZERO, Money.ZERO));
+        aktiva.add(LpkRow.subtotal("Jumlah Investasi Jangka Panjang", Money.ZERO, Money.ZERO));
+        aktiva.add(LpkRow.header("III", "Harta Tetap"));
+        aktiva.add(LpkRow.memoItem("8", "Inventaris Kantor (Nilai Perolehan: Rp 200.000)", Money.ZERO, Money.ZERO));
+        aktiva.add(LpkRow.memoItem("9", "Akumulasi Penyusutan: Rp 200.000", Money.ZERO, Money.ZERO));
+        aktiva.add(LpkRow.subtotal("Jumlah Harta Tetap", Money.ZERO, Money.ZERO));
+
+        // IV. Kewajiban Jangka Pendek
+        Money dPengCur = Money.of(cur.getOrDefault("2301", 0L)), dPengPrev = Money.of(prev.getOrDefault("2301", 0L));
+        Money dKarCur = Money.of(cur.getOrDefault("2302", 0L)), dKarPrev = Money.of(prev.getOrDefault("2302", 0L));
+        Money dPendCur = Money.of(cur.getOrDefault("2303", 0L)), dPendPrev = Money.of(prev.getOrDefault("2303", 0L));
+        Money dSosCur = Money.of(cur.getOrDefault("2304", 0L)), dSosPrev = Money.of(prev.getOrDefault("2304", 0L));
+        Money dPdkCur = Money.of(cur.getOrDefault("2305", 0L)), dPdkPrev = Money.of(prev.getOrDefault("2305", 0L));
+        Money sisaInsCur = Money.of(cur.getOrDefault("2306", 0L)), sisaInsPrev = Money.of(prev.getOrDefault("2306", 0L));
+        Money pphCur = Money.of(cur.getOrDefault("2103", 0L)), pphPrev = Money.of(prev.getOrDefault("2103", 0L));
+        Money penyInsCur = Money.of(cur.getOrDefault("2307", 0L)), penyInsPrev = Money.of(prev.getOrDefault("2307", 0L));
+        Money jmlKwjPendekCur = dPengCur.plus(dKarCur).plus(dPendCur).plus(dSosCur).plus(dPdkCur).plus(sisaInsCur).plus(pphCur).plus(penyInsCur);
+        Money jmlKwjPendekPrev = dPengPrev.plus(dKarPrev).plus(dPendPrev).plus(dSosPrev).plus(dPdkPrev).plus(sisaInsPrev).plus(pphPrev).plus(penyInsPrev);
+
+        // V. Kewajiban Jangka Panjang
+        Money pihak3Cur = Money.of(cur.getOrDefault("2102", 0L)), pihak3Prev = Money.of(prev.getOrDefault("2102", 0L));
+
+        // VI. Kekayaan Bersih (Ekuitas) — official DHS classification
+        Money spCur = Money.of(cur.getOrDefault("3101", 0L)), spPrev = Money.of(prev.getOrDefault("3101", 0L));
+        Money swCur = Money.of(cur.getOrDefault("3102", 0L)), swPrev = Money.of(prev.getOrDefault("3102", 0L));
+        Money crppuCur = Money.of(cur.getOrDefault("2202", 0L)), crppuPrev = Money.of(prev.getOrDefault("2202", 0L));
+        Money crpjakCur = Money.of(cur.getOrDefault("2201", 0L)), crpjakPrev = Money.of(prev.getOrDefault("2201", 0L));
+        Money swkCur = Money.of(cur.getOrDefault("3103", 0L)), swkPrev = Money.of(prev.getOrDefault("3103", 0L));
+        Money skrCur = Money.of(cur.getOrDefault("2101", 0L)), skrPrev = Money.of(prev.getOrDefault("2101", 0L));
+        Money cadCur = Money.of(cur.getOrDefault("3201", 0L)), cadPrev = Money.of(prev.getOrDefault("3201", 0L));
+        Money shuCur = Money.of(cur.getOrDefault("3301", 0L) + curShu);
+        Money shuPrev = Money.of(prev.getOrDefault("3301", 0L) + prevShu);
+        Money jmlEkuitasCur = spCur.plus(swCur).plus(crppuCur).plus(crpjakCur).plus(swkCur).plus(skrCur).plus(cadCur).plus(shuCur);
+        Money jmlEkuitasPrev = spPrev.plus(swPrev).plus(crppuPrev).plus(crpjakPrev).plus(swkPrev).plus(skrPrev).plus(cadPrev).plus(shuPrev);
+
+        List<LpkRow> pasiva = new ArrayList<>();
+        pasiva.add(LpkRow.header("IV", "Kewajiban Jangka Pendek"));
+        pasiva.add(LpkRow.item("10", "2301", "Dana Pengurus", dPengCur, dPengPrev));
+        pasiva.add(LpkRow.item("11", "2302", "Dana Karyawan", dKarCur, dKarPrev));
+        pasiva.add(LpkRow.item("12", "2303", "Dana Pendidikan", dPendCur, dPendPrev));
+        pasiva.add(LpkRow.item("13", "2304", "Dana Sosial", dSosCur, dSosPrev));
+        pasiva.add(LpkRow.item("14", "2305", "Dana Pembangunan Daerah Kerja", dPdkCur, dPdkPrev));
+        pasiva.add(LpkRow.item("15", "2306", "Sisa Insentif Pengurus dan Pengawas", sisaInsCur, sisaInsPrev));
+        pasiva.add(LpkRow.item("16", "2103", "PPh Final", pphCur, pphPrev));
+        pasiva.add(LpkRow.item("17", "2307", "Penyisihan Insentif Pengurus dan Pengawas", penyInsCur, penyInsPrev));
+        pasiva.add(LpkRow.subtotal("Jumlah Kewajiban Jangka Pendek", jmlKwjPendekCur, jmlKwjPendekPrev));
+        pasiva.add(LpkRow.header("V", "Kewajiban Jangka Panjang"));
+        pasiva.add(LpkRow.item("18", "2102", "Sisa Piutang Dari Pihak III, Dengan Bunga 1%", pihak3Cur, pihak3Prev));
+        pasiva.add(LpkRow.subtotal("Jumlah Kewajiban Jangka Panjang", pihak3Cur, pihak3Prev));
+        pasiva.add(LpkRow.header("VI", "Kekayaan Bersih (Ekuitas)"));
+        pasiva.add(LpkRow.item("19", "3101", "Simpanan Pokok", spCur, spPrev));
+        pasiva.add(LpkRow.item("20", "3102", "Simpanan Wajib", swCur, swPrev));
+        pasiva.add(LpkRow.item("21", "2202", "Cadangan Resiko Perlindungan Pinjaman Uang", crppuCur, crppuPrev));
+        pasiva.add(LpkRow.item("22", "2201", "Cadangan Resiko Perlindungan Jiwa Anggota Kop", crpjakCur, crpjakPrev));
+        pasiva.add(LpkRow.item("23", "3103", "Simpanan Wajib Khusus (SWK)", swkCur, swkPrev));
+        pasiva.add(LpkRow.item("24", "2101", "Simpanan Sukarela", skrCur, skrPrev));
+        pasiva.add(LpkRow.item("25", "3201", "Dana Cadangan Koperasi", cadCur, cadPrev));
+        pasiva.add(LpkRow.item("26", "3301", "SHU Bersih Januari s/d 31 Desember " + fiscalYear, shuCur, shuPrev));
+        pasiva.add(LpkRow.subtotal("Jumlah Kekayaan Bersih", jmlEkuitasCur, jmlEkuitasPrev));
+
+        Money totalPasivaCur = jmlKwjPendekCur.plus(pihak3Cur).plus(jmlEkuitasCur);
+        Money totalPasivaPrev = jmlKwjPendekPrev.plus(pihak3Prev).plus(jmlEkuitasPrev);
+        boolean balanced = jmlHartaLancarCur.equals(totalPasivaCur);
+
+        return new LaporanPosisiKeuanganSnapshot(
+                fiscalYear, prevYear, "31-Dec-" + fiscalYear, priorLabel,
+                aktiva, pasiva,
+                jmlHartaLancarCur, jmlHartaLancarPrev,
+                totalPasivaCur, totalPasivaPrev,
+                Money.of(200_000L), balanced
+        );
+    }
+
+    private Map<String, Long> loadSignedBalancesForFy(int fiscalYear) {
+        Map<String, Long> map = new HashMap<>();
+        jdbc.sql("""
+                SELECT a.code, a.normal_side,
+                       COALESCE(SUM(CASE WHEN j.id IS NOT NULL THEN jl.debit ELSE 0 END), 0) AS dr,
+                       COALESCE(SUM(CASE WHEN j.id IS NOT NULL THEN jl.credit ELSE 0 END), 0) AS cr
+                FROM accounts a
+                LEFT JOIN journal_lines jl ON jl.account_code = a.code
+                LEFT JOIN journals j ON j.id = jl.journal_id AND j.fiscal_year = :fy AND j.status = 'POSTED'
+                GROUP BY a.code, a.normal_side
+                """)
+                .param("fy", fiscalYear)
+                .query((rs, rowNum) -> {
+                    String side = rs.getString("normal_side");
+                    long dr = rs.getLong("dr");
+                    long cr = rs.getLong("cr");
+                    map.put(rs.getString("code"), "DEBIT".equals(side) ? (dr - cr) : (cr - dr));
+                    return null;
+                })
+                .list();
+        return map;
+    }
+
+    private Map<String, Long> loadOpeningBalancesForFy(int fiscalYear) {
+        Map<String, Long> map = new HashMap<>();
+        jdbc.sql("""
+                SELECT a.code, a.normal_side,
+                       COALESCE(SUM(CASE WHEN j.id IS NOT NULL THEN jl.debit ELSE 0 END), 0) AS dr,
+                       COALESCE(SUM(CASE WHEN j.id IS NOT NULL THEN jl.credit ELSE 0 END), 0) AS cr
+                FROM accounts a
+                LEFT JOIN journal_lines jl ON jl.account_code = a.code
+                LEFT JOIN journals j ON j.id = jl.journal_id
+                    AND j.fiscal_year = :fy AND j.status = 'POSTED' AND j.journal_type = 'OPENING_BALANCE'
+                GROUP BY a.code, a.normal_side
+                """)
+                .param("fy", fiscalYear)
+                .query((rs, rowNum) -> {
+                    String side = rs.getString("normal_side");
+                    long dr = rs.getLong("dr");
+                    long cr = rs.getLong("cr");
+                    map.put(rs.getString("code"), "DEBIT".equals(side) ? (dr - cr) : (cr - dr));
+                    return null;
+                })
+                .list();
+        return map;
+    }
+
+    private long computeShuFromBalances(Map<String, Long> balances) {
+        long rev = 0L, exp = 0L;
+        for (Map.Entry<String, Long> e : balances.entrySet()) {
+            if (e.getKey().startsWith("4")) rev += e.getValue();
+            else if (e.getKey().startsWith("5")) exp += e.getValue();
+        }
+        return rev - exp;
+    }
+
+    public NeracaLajurReport getNeracaLajur(int fiscalYear) {
+        List<Map<String, Object>> data = jdbc.sql("""
+                SELECT a.code, a.name, a.type, a.normal_side,
+                       COALESCE(SUM(CASE WHEN j.id IS NOT NULL AND j.journal_type = 'OPENING_BALANCE' THEN jl.debit ELSE 0 END), 0) AS op_d,
+                       COALESCE(SUM(CASE WHEN j.id IS NOT NULL AND j.journal_type = 'OPENING_BALANCE' THEN jl.credit ELSE 0 END), 0) AS op_k,
+                       COALESCE(SUM(CASE WHEN j.id IS NOT NULL AND j.journal_type NOT IN ('OPENING_BALANCE','ADJUSTMENT','YEAR_END_PROVISION','SHU_CAPITALIZATION','SHU_PRIOR_CAPITALIZATION') THEN jl.debit ELSE 0 END), 0) AS mut_d,
+                       COALESCE(SUM(CASE WHEN j.id IS NOT NULL AND j.journal_type NOT IN ('OPENING_BALANCE','ADJUSTMENT','YEAR_END_PROVISION','SHU_CAPITALIZATION','SHU_PRIOR_CAPITALIZATION') THEN jl.credit ELSE 0 END), 0) AS mut_k,
+                       COALESCE(SUM(CASE WHEN j.id IS NOT NULL AND j.journal_type IN ('ADJUSTMENT','YEAR_END_PROVISION','SHU_CAPITALIZATION','SHU_PRIOR_CAPITALIZATION') THEN jl.debit ELSE 0 END), 0) AS adj_d,
+                       COALESCE(SUM(CASE WHEN j.id IS NOT NULL AND j.journal_type IN ('ADJUSTMENT','YEAR_END_PROVISION','SHU_CAPITALIZATION','SHU_PRIOR_CAPITALIZATION') THEN jl.credit ELSE 0 END), 0) AS adj_k
+                FROM accounts a
+                LEFT JOIN journal_lines jl ON jl.account_code = a.code
+                LEFT JOIN journals j ON j.id = jl.journal_id AND j.fiscal_year = :fy AND j.status = 'POSTED'
+                GROUP BY a.code, a.name, a.type, a.normal_side, a.sort_order
+                ORDER BY a.sort_order ASC, a.code ASC
+                """)
+                .param("fy", fiscalYear)
+                .query().listOfRows();
+
+        List<NeracaLajurRow> rows = new ArrayList<>(data.size());
+        long[] s = new long[16];
+        int seq = 1;
+        for (Map<String, Object> r : data) {
+            String code = String.valueOf(r.get("code"));
+            String name = String.valueOf(r.get("name"));
+            String type = String.valueOf(r.get("type"));
+            String side = String.valueOf(r.get("normal_side"));
+
+            long opD = ((Number) r.get("op_d")).longValue();
+            long opK = ((Number) r.get("op_k")).longValue();
+            long mutD = ((Number) r.get("mut_d")).longValue();
+            long mutK = ((Number) r.get("mut_k")).longValue();
+            long adjD = ((Number) r.get("adj_d")).longValue();
+            long adjK = ((Number) r.get("adj_k")).longValue();
+
+            long percD = opD + mutD;
+            long percK = opK + mutK;
+            long netSisa = percD - percK;
+            long sisaD = netSisa > 0 ? netSisa : 0L;
+            long sisaK = netSisa < 0 ? -netSisa : 0L;
+            long netAdj = (sisaD - sisaK) + (adjD - adjK);
+            long disD = netAdj > 0 ? netAdj : 0L;
+            long disK = netAdj < 0 ? -netAdj : 0L;
+
+            boolean isRl = "REVENUE".equals(type) || "EXPENSE".equals(type);
+            long rlD = isRl ? disD : 0L;
+            long rlK = isRl ? disK : 0L;
+            long akD = !isRl ? disD : 0L;
+            long akK = !isRl ? disK : 0L;
+
+            long[] vals = {opD, opK, mutD, mutK, percD, percK, sisaD, sisaK, adjD, adjK, disD, disK, rlD, rlK, akD, akK};
+            for (int i = 0; i < 16; i++) s[i] += vals[i];
+
+            rows.add(new NeracaLajurRow(
+                    seq++, code, name, type, side,
+                    Money.of(opD), Money.of(opK),
+                    Money.of(mutD), Money.of(mutK),
+                    Money.of(percD), Money.of(percK),
+                    Money.of(sisaD), Money.of(sisaK),
+                    Money.of(adjD), Money.of(adjK),
+                    Money.of(disD), Money.of(disK),
+                    Money.of(rlD), Money.of(rlK),
+                    Money.of(akD), Money.of(akK)
+            ));
+        }
+
+        NeracaLajurReport.Totals sub = new NeracaLajurReport.Totals(
+                Money.of(s[0]), Money.of(s[1]), Money.of(s[2]), Money.of(s[3]),
+                Money.of(s[4]), Money.of(s[5]), Money.of(s[6]), Money.of(s[7]),
+                Money.of(s[8]), Money.of(s[9]), Money.of(s[10]), Money.of(s[11]),
+                Money.of(s[12]), Money.of(s[13]), Money.of(s[14]), Money.of(s[15])
+        );
+        long shu = s[13] - s[12]; // RL Kredit - RL Debit
+        long rlDGrand = s[12] + (shu >= 0 ? shu : 0L);
+        long rlKGrand = s[13] + (shu < 0 ? -shu : 0L);
+        long akDGrand = s[14] + (shu < 0 ? -shu : 0L);
+        long akKGrand = s[15] + (shu >= 0 ? shu : 0L);
+
+        NeracaLajurReport.Totals grand = new NeracaLajurReport.Totals(
+                Money.of(s[0]), Money.of(s[1]), Money.of(s[2]), Money.of(s[3]),
+                Money.of(s[4]), Money.of(s[5]), Money.of(s[6]), Money.of(s[7]),
+                Money.of(s[8]), Money.of(s[9]), Money.of(s[10]), Money.of(s[11]),
+                Money.of(rlDGrand), Money.of(rlKGrand), Money.of(akDGrand), Money.of(akKGrand)
+        );
+        return new NeracaLajurReport(fiscalYear, rows, sub, Money.of(shu), grand);
+    }
+
+    public List<NominatifKomparadorRow> getNominatifKomparador(int fiscalYear) {
+        LocalDate fyEnd = LocalDate.of(fiscalYear, 12, 31);
+        String fyStartStr = LocalDate.of(fiscalYear, 1, 1).toString();
+        String fyEndStr = fyEnd.toString();
+
+        Map<Long, long[]> paidInFy = new HashMap<>(); // [0]=pokok, [1]=bunga
+        jdbc.sql("""
+                SELECT tranche_id,
+                       COALESCE(SUM(bayar_pokok), 0) AS sum_pokok,
+                       COALESCE(SUM(bayar_bunga), 0) AS sum_bunga
+                FROM komparador_payments
+                WHERE status = 'POSTED' AND tgl_bayar >= :startDt AND tgl_bayar <= :endDt
+                GROUP BY tranche_id
+                """)
+                .param("startDt", fyStartStr)
+                .param("endDt", fyEndStr)
+                .query((rs, rowNum) -> {
+                    paidInFy.put(rs.getLong("tranche_id"), new long[]{rs.getLong("sum_pokok"), rs.getLong("sum_bunga")});
+                    return null;
+                })
+                .list();
+
+        Map<Long, Long> paidAfterFy = new HashMap<>();
+        jdbc.sql("""
+                SELECT tranche_id, COALESCE(SUM(bayar_pokok), 0) AS sum_pokok
+                FROM komparador_payments
+                WHERE status = 'POSTED' AND tgl_bayar > :endDt
+                GROUP BY tranche_id
+                """)
+                .param("endDt", fyEndStr)
+                .query((rs, rowNum) -> {
+                    paidAfterFy.put(rs.getLong("tranche_id"), rs.getLong("sum_pokok"));
+                    return null;
+                })
+                .list();
+
+        List<NominatifKomparadorRow> raw = jdbc.sql("""
+                SELECT t.id, t.kode_tranche, l.nama AS lender_nama, l.jenis,
+                       t.tgl_mulai, t.tenor_bulan, t.pokok_awal, t.angsuran_ke, t.sisa_pokok, t.status
+                FROM komparador_tranches t
+                JOIN komparador_lenders l ON l.id = t.lender_id
+                WHERE t.tgl_mulai IS NULL OR t.tgl_mulai <= :endDt
+                ORDER BY t.tgl_mulai ASC, t.id ASC
+                """)
+                .param("endDt", fyEndStr)
+                .query((rs, rowNum) -> {
+                    long tid = rs.getLong("id");
+                    String tglStr = rs.getString("tgl_mulai");
+                    LocalDate tglMulai = parseDateSafe(tglStr);
+                    boolean carryover = tglMulai == null || tglMulai.getYear() < fiscalYear;
+                    long[] inFy = paidInFy.getOrDefault(tid, new long[]{0L, 0L});
+                    long afterP = paidAfterFy.getOrDefault(tid, 0L);
+                    long sisaAkhir = Math.max(0L, rs.getLong("sisa_pokok") + afterP);
+                    long sisaAwal = carryover ? (sisaAkhir + inFy[0]) : 0L;
+                    String statusAsOf = sisaAkhir == 0L ? "LUNAS" : "AKTIF";
+                    return new NominatifKomparadorRow(
+                            0,
+                            rs.getString("kode_tranche"),
+                            rs.getString("lender_nama"),
+                            rs.getString("jenis"),
+                            tglMulai,
+                            rs.getInt("tenor_bulan"),
+                            carryover,
+                            Money.of(rs.getLong("pokok_awal")),
+                            Money.of(sisaAwal),
+                            Money.of(inFy[0]),
+                            Money.of(inFy[1]),
+                            rs.getInt("angsuran_ke"),
+                            Money.of(sisaAkhir),
+                            statusAsOf
+                    );
+                })
+                .list();
+
+        List<NominatifKomparadorRow> result = new ArrayList<>(raw.size());
+        int seqCo = 1;
+        for (NominatifKomparadorRow r : raw) {
+            if (!r.carryover()) continue;
+            result.add(new NominatifKomparadorRow(
+                    seqCo++, r.kodeTranche(), r.namaPemodal(), r.jenis(), r.tglMulai(), r.tenorBulan(),
+                    true, r.pokokAwal(), r.sisaAwalTahun(), r.bayarPokokFy(), r.bayarBungaFy(),
+                    r.angsuranKe(), r.sisaPokokAkhir(), r.status()
+            ));
+        }
+        int seqNew = 1;
+        for (NominatifKomparadorRow r : raw) {
+            if (r.carryover()) continue;
+            result.add(new NominatifKomparadorRow(
+                    seqNew++, r.kodeTranche(), r.namaPemodal(), r.jenis(), r.tglMulai(), r.tenorBulan(),
+                    false, r.pokokAwal(), r.sisaAwalTahun(), r.bayarPokokFy(), r.bayarBungaFy(),
+                    r.angsuranKe(), r.sisaPokokAkhir(), r.status()
+            ));
+        }
+        return result;
     }
 
     public List<NominatifUtangRow> getNominatifUtang(int fiscalYear) {

@@ -38,10 +38,15 @@ import id.kopds.kopkokobow.reporting.domain.KomparadorAgreementData;
 import id.kopds.kopkokobow.reporting.domain.KontrolHutangRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolIuranRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolWajibRow;
+import id.kopds.kopkokobow.reporting.domain.LaporanPosisiKeuanganSnapshot;
+import id.kopds.kopkokobow.reporting.domain.LaporanPosisiKeuanganSnapshot.LpkRow;
 import id.kopds.kopkokobow.reporting.domain.MonthPayStatus;
 import id.kopds.kopkokobow.reporting.domain.MonthlyAttachmentItem;
 import id.kopds.kopkokobow.reporting.domain.MonthlyBundleOptions;
 import id.kopds.kopkokobow.reporting.domain.MonthlyBundlePreview;
+import id.kopds.kopkokobow.reporting.domain.NeracaLajurReport;
+import id.kopds.kopkokobow.reporting.domain.NeracaLajurReport.NeracaLajurRow;
+import id.kopds.kopkokobow.reporting.domain.NominatifKomparadorRow;
 import id.kopds.kopkokobow.reporting.domain.PeriodSnapshotSummary;
 import id.kopds.kopkokobow.reporting.domain.ThermalDisbursementReceiptData;
 import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig;
@@ -100,6 +105,10 @@ public class PdfReportWriter {
     private static final Font F_FOOTER = FontFactory.getFont(FontFactory.HELVETICA, 7.5f, MUTED);
 
     public byte[] exportPhuNeraca(int fy, PhuSnapshot phu, NeracaSnapshot neraca) {
+        return exportPhuNeraca(fy, phu, neraca, null);
+    }
+
+    public byte[] exportPhuNeraca(int fy, PhuSnapshot phu, NeracaSnapshot neraca, LaporanPosisiKeuanganSnapshot lpk) {
         return render(PageSize.A4, "PHU (Perhitungan Hasil Usaha) & Neraca", "Tahun Buku " + fy, doc -> {
             // Section 1: PHU
             addSectionHeading(doc, "I. Perhitungan Hasil Usaha (Laba Rugi) — TA " + fy);
@@ -130,42 +139,285 @@ public class PdfReportWriter {
             addTotalRow(shuStrip, "SHU Tahun Berjalan (" + fy + ")", phu.shuBersih().formatRupiah(), 1, F_TOTAL);
             doc.add(shuStrip);
 
-            // Section 2: Neraca on clean page
-            doc.newPage();
-            addLetterhead(doc, "Neraca Posisi Keuangan", "Tahun Buku " + fy);
-            addSectionHeading(doc, "II. Neraca (Aktiva & Pasiva) — TA " + fy);
+            // Section 2: Laporan Posisi Keuangan (side-by-side comparative when LPK provided)
+            if (lpk != null) {
+                doc.setPageSize(PageSize.A4.rotate());
+                doc.newPage();
+                addLetterhead(doc, "Laporan Posisi Keuangan Koperasi Dana Hidup Sejahtera", "Tahun Buku " + fy);
 
-            PdfPTable aktTable = styledTable(new float[]{1.2f, 5.2f, 2.6f});
-            addHeaderRow(aktTable, new String[]{"Kode", "Aktiva", "Saldo (Rp)"}, new int[]{Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}, F_TH);
-            idx = 0;
-            for (AccountLine l : neraca.assets()) {
-                addRow(aktTable, new String[]{l.code(), l.name(), l.balance().formatRupiah()},
-                        new int[]{Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}, F_TD, idx++ % 2 == 1);
-            }
-            addTotalRow(aktTable, "TOTAL AKTIVA", neraca.totalAktiva().formatRupiah(), 2, F_TOTAL);
-            doc.add(aktTable);
+                float[] widths = {0.45f, 2.85f, 1.35f, 1.35f, 0.45f, 3.15f, 1.35f, 1.35f};
+                int[] aligns = {
+                        Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
+                        Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT
+                };
+                PdfPTable tbl = styledTable(widths);
+                addHeaderRow(tbl, new String[]{
+                        "No", "Aktiva", lpk.currentLabel(), lpk.priorLabel(),
+                        "No", "Pasiva", lpk.currentLabel(), lpk.priorLabel()
+                }, aligns, F_TH_XS);
 
-            PdfPTable pasTable = styledTable(new float[]{1.2f, 5.2f, 2.6f});
-            pasTable.setSpacingBefore(8);
-            addHeaderRow(pasTable, new String[]{"Kode", "Pasiva (Kewajiban, Cadangan & Ekuitas)", "Saldo (Rp)"}, new int[]{Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}, F_TH);
-            idx = 0;
-            for (AccountLine l : neraca.liabilitiesAndReserves()) {
-                addRow(pasTable, new String[]{l.code(), l.name(), l.balance().formatRupiah()},
-                        new int[]{Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}, F_TD, idx++ % 2 == 1);
-            }
-            for (AccountLine l : neraca.equities()) {
-                addRow(pasTable, new String[]{l.code(), l.name(), l.balance().formatRupiah()},
-                        new int[]{Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}, F_TD, idx++ % 2 == 1);
-            }
-            addTotalRow(pasTable, "TOTAL PASIVA", neraca.totalPasiva().formatRupiah(), 2, F_TOTAL);
-            doc.add(pasTable);
+                List<LpkRow> aktRows = lpk.aktivaRows();
+                List<LpkRow> pasRows = lpk.pasivaRows();
+                int maxRows = Math.max(aktRows.size(), pasRows.size());
+                Font boldXs = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 6.0f, Color.BLACK);
+                Font memoXs = FontFactory.getFont(FontFactory.HELVETICA_OBLIQUE, 5.8f, MUTED);
+                for (int i = 0; i < maxRows; i++) {
+                    LpkRow a = i < aktRows.size() ? aktRows.get(i) : null;
+                    LpkRow p = i < pasRows.size() ? pasRows.get(i) : null;
+                    addLpkHalfCells(tbl, a, boldXs, memoXs);
+                    addLpkHalfCells(tbl, p, boldXs, memoXs);
+                }
 
-            PdfPTable checkTable = styledTable(new float[]{6.4f, 2.6f});
-            checkTable.setSpacingBefore(8);
-            String balLabel = neraca.isBalanced() ? "SELISIH (AKTIVA - PASIVA) — SEIMBANG" : "SELISIH (AKTIVA - PASIVA) — TIDAK SEIMBANG";
-            addTotalRow(checkTable, balLabel, neraca.selisih().formatRupiah(), 1, F_TOTAL);
-            doc.add(checkTable);
+                addRowStyled(tbl, new String[]{
+                        "", "Jumlah Total Aktiva", lpk.totalAktiva().formatPlain(), lpk.priorTotalAktiva().formatPlain(),
+                        "", "Jumlah Total Pasiva", lpk.totalPasiva().formatPlain(), lpk.priorTotalPasiva().formatPlain()
+                }, aligns, F_TOTAL_XS, TOTAL_BG);
+                addRowStyled(tbl, new String[]{
+                        "", "Nilai Penyusutan Barang", lpk.nilaiPenyusutanMemo().formatPlain(), lpk.nilaiPenyusutanMemo().formatPlain(),
+                        "", "Nilai Penyusutan Barang", lpk.nilaiPenyusutanMemo().formatPlain(), lpk.nilaiPenyusutanMemo().formatPlain()
+                }, aligns, memoXs, Color.WHITE);
+                addRowStyled(tbl, new String[]{
+                        "", "Jumlah", lpk.totalAktivaDenganPenyusutan().formatPlain(), lpk.priorTotalAktivaDenganPenyusutan().formatPlain(),
+                        "", "Jumlah", lpk.totalPasivaDenganPenyusutan().formatPlain(), lpk.priorTotalPasivaDenganPenyusutan().formatPlain()
+                }, aligns, F_TOTAL_XS, TOTAL_BG);
+                doc.add(tbl);
+
+                String balMsg = lpk.balanced()
+                        ? "Status: SEIMBANG • Selisih Aktiva - Pasiva = " + lpk.selisih().formatRupiah()
+                        : "Status: TIDAK SEIMBANG • Selisih Aktiva - Pasiva = " + lpk.selisih().formatRupiah();
+                Paragraph chk = new Paragraph(balMsg, F_FOOTER);
+                chk.setSpacingBefore(6);
+                doc.add(chk);
+            } else {
+                doc.newPage();
+                addLetterhead(doc, "Neraca Posisi Keuangan", "Tahun Buku " + fy);
+                addSectionHeading(doc, "II. Neraca (Aktiva & Pasiva) — TA " + fy);
+
+                PdfPTable aktTable = styledTable(new float[]{1.2f, 5.2f, 2.6f});
+                addHeaderRow(aktTable, new String[]{"Kode", "Aktiva", "Saldo (Rp)"}, new int[]{Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}, F_TH);
+                idx = 0;
+                for (AccountLine l : neraca.assets()) {
+                    addRow(aktTable, new String[]{l.code(), l.name(), l.balance().formatRupiah()},
+                            new int[]{Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}, F_TD, idx++ % 2 == 1);
+                }
+                addTotalRow(aktTable, "TOTAL AKTIVA", neraca.totalAktiva().formatRupiah(), 2, F_TOTAL);
+                doc.add(aktTable);
+
+                PdfPTable pasTable = styledTable(new float[]{1.2f, 5.2f, 2.6f});
+                pasTable.setSpacingBefore(8);
+                addHeaderRow(pasTable, new String[]{"Kode", "Pasiva (Kewajiban, Cadangan & Ekuitas)", "Saldo (Rp)"}, new int[]{Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}, F_TH);
+                idx = 0;
+                for (AccountLine l : neraca.liabilitiesAndReserves()) {
+                    addRow(pasTable, new String[]{l.code(), l.name(), l.balance().formatRupiah()},
+                            new int[]{Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}, F_TD, idx++ % 2 == 1);
+                }
+                for (AccountLine l : neraca.equities()) {
+                    addRow(pasTable, new String[]{l.code(), l.name(), l.balance().formatRupiah()},
+                            new int[]{Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT}, F_TD, idx++ % 2 == 1);
+                }
+                addTotalRow(pasTable, "TOTAL PASIVA", neraca.totalPasiva().formatRupiah(), 2, F_TOTAL);
+                doc.add(pasTable);
+
+                PdfPTable checkTable = styledTable(new float[]{6.4f, 2.6f});
+                checkTable.setSpacingBefore(8);
+                String balLabel = neraca.isBalanced() ? "SELISIH (AKTIVA - PASIVA) — SEIMBANG" : "SELISIH (AKTIVA - PASIVA) — TIDAK SEIMBANG";
+                addTotalRow(checkTable, balLabel, neraca.selisih().formatRupiah(), 1, F_TOTAL);
+                doc.add(checkTable);
+            }
         });
+    }
+
+    private void addLpkHalfCells(PdfPTable tbl, LpkRow row, Font boldXs, Font memoXs) {
+        if (row == null) {
+            for (int c = 0; c < 4; c++) {
+                PdfPCell empty = new PdfPCell(new Phrase("", F_TD_XS));
+                empty.setBorderColor(BORDER);
+                empty.setBorderWidth(0.35f);
+                tbl.addCell(empty);
+            }
+            return;
+        }
+        Color bg = row.isHeader() ? ZEBRA : (row.isSubtotal() ? TOTAL_BG : Color.WHITE);
+        Font f = (row.isHeader() || row.isSubtotal()) ? boldXs : (row.isMemo() ? memoXs : F_TD_XS);
+        String curStr = (row.isHeader() || row.isMemo()) ? "" : (row.currentYear().isZero() ? "-" : row.currentYear().formatPlain());
+        String prevStr = (row.isHeader() || row.isMemo()) ? "" : (row.priorYear().isZero() ? "-" : row.priorYear().formatPlain());
+        addMarkerCell(tbl, row.no() == null ? "" : row.no(), f, bg, Element.ALIGN_CENTER);
+        addMarkerCell(tbl, row.label(), f, bg, Element.ALIGN_LEFT);
+        addMarkerCell(tbl, curStr, f, bg, Element.ALIGN_RIGHT);
+        addMarkerCell(tbl, prevStr, f, bg, Element.ALIGN_RIGHT);
+    }
+
+    public byte[] exportNeracaLajur(NeracaLajurReport report) {
+        return render(PageSize.A4.rotate(), "Neraca Lajur (10 Kolom)", "Tahun Buku " + report.fiscalYear(), doc -> {
+            float[] widths = {0.42f, 0.72f, 2.35f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f, 0.92f};
+            Font thXs = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 4.7f, Color.WHITE);
+            Font tdXs = FontFactory.getFont(FontFactory.HELVETICA, 4.5f, Color.BLACK);
+            Font totXs = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 4.6f, NAVY);
+
+            PdfPTable t = styledTable(widths);
+            addMergedHdrCell(t, "No", 1, 2);
+            addMergedHdrCell(t, "Kode", 1, 2);
+            addMergedHdrCell(t, "Nama Perkiraan", 1, 2);
+            String[] groups = {"N. Tahun Lalu", "N. Mutasi", "N. Percobaan", "N. Sisa", "N. Penyesuaian", "Stlh Disesuaikan", "Rugi / Laba", "N. Akhir"};
+            for (String grp : groups) {
+                addMergedHdrCell(t, grp, 2, 1);
+            }
+            for (int g = 0; g < 8; g++) {
+                addMergedHdrCell(t, "D", 1, 1);
+                addMergedHdrCell(t, "K", 1, 1);
+            }
+
+            int[] aligns = new int[19];
+            aligns[0] = Element.ALIGN_CENTER;
+            aligns[1] = Element.ALIGN_CENTER;
+            aligns[2] = Element.ALIGN_LEFT;
+            for (int c = 3; c < 19; c++) aligns[c] = Element.ALIGN_RIGHT;
+
+            int idx = 0;
+            for (NeracaLajurRow r : report.rows()) {
+                addRow(t, new String[]{
+                        String.valueOf(r.no()), r.accountCode(), r.accountName(),
+                        fmtNl(r.laluD()), fmtNl(r.laluK()),
+                        fmtNl(r.mutasiD()), fmtNl(r.mutasiK()),
+                        fmtNl(r.percobaanD()), fmtNl(r.percobaanK()),
+                        fmtNl(r.sisaD()), fmtNl(r.sisaK()),
+                        fmtNl(r.penyesuaianD()), fmtNl(r.penyesuaianK()),
+                        fmtNl(r.disesuaikanD()), fmtNl(r.disesuaikanK()),
+                        fmtNl(r.rugiLabaD()), fmtNl(r.rugiLabaK()),
+                        fmtNl(r.akhirD()), fmtNl(r.akhirK())
+                }, aligns, tdXs, idx++ % 2 == 1);
+            }
+
+            var sub = report.subtotalBeforeShu();
+            addRowStyled(t, new String[]{
+                    "", "", "Jumlah",
+                    fmtNl(sub.laluD()), fmtNl(sub.laluK()), fmtNl(sub.mutasiD()), fmtNl(sub.mutasiK()),
+                    fmtNl(sub.percobaanD()), fmtNl(sub.percobaanK()), fmtNl(sub.sisaD()), fmtNl(sub.sisaK()),
+                    fmtNl(sub.penyesuaianD()), fmtNl(sub.penyesuaianK()), fmtNl(sub.disesuaikanD()), fmtNl(sub.disesuaikanK()),
+                    fmtNl(sub.rugiLabaD()), fmtNl(sub.rugiLabaK()), fmtNl(sub.akhirD()), fmtNl(sub.akhirK())
+            }, aligns, totXs, ZEBRA);
+
+            long shu = report.shuBersih().rupiah();
+            addRowStyled(t, new String[]{
+                    "", "", "SHU Bersih TA " + report.fiscalYear(),
+                    "", "", "", "", "", "", "", "", "", "", "", "",
+                    shu >= 0 ? fmtNl(report.shuBersih()) : "", shu < 0 ? fmtNl(report.shuBersih().abs()) : "",
+                    shu < 0 ? fmtNl(report.shuBersih().abs()) : "", shu >= 0 ? fmtNl(report.shuBersih()) : ""
+            }, aligns, totXs, Color.WHITE);
+
+            var g = report.grandTotals();
+            addRowStyled(t, new String[]{
+                    "", "", "JUMLAH TOTAL",
+                    fmtNl(g.laluD()), fmtNl(g.laluK()), fmtNl(g.mutasiD()), fmtNl(g.mutasiK()),
+                    fmtNl(g.percobaanD()), fmtNl(g.percobaanK()), fmtNl(g.sisaD()), fmtNl(g.sisaK()),
+                    fmtNl(g.penyesuaianD()), fmtNl(g.penyesuaianK()), fmtNl(g.disesuaikanD()), fmtNl(g.disesuaikanK()),
+                    fmtNl(g.rugiLabaD()), fmtNl(g.rugiLabaK()), fmtNl(g.akhirD()), fmtNl(g.akhirK())
+            }, aligns, totXs, TOTAL_BG);
+            doc.add(t);
+
+            Paragraph status = new Paragraph(
+                    (report.isAllBalanced() ? "Status: SEMUA KOLOM SEIMBANG" : "Status: ADA KOLOM TIDAK SEIMBANG")
+                            + " • SHU Bersih: " + report.shuBersih().formatRupiah(), F_FOOTER);
+            status.setSpacingBefore(6);
+            doc.add(status);
+        });
+    }
+
+    private String fmtNl(Money m) {
+        return (m == null || m.isZero()) ? "" : m.formatPlain();
+    }
+
+    public byte[] exportNominatifKomparador(int fy, List<NominatifKomparadorRow> rows) {
+        return render(PageSize.A4.rotate(), "Nominatif Hutang Pihak III (Komparador)", "Tahun Buku " + fy, doc -> {
+            float[] widths = {0.45f, 1.2f, 2.3f, 0.9f, 1.0f, 0.65f, 1.25f, 1.25f, 1.2f, 1.1f, 0.65f, 1.25f, 0.75f};
+            int[] aligns = {
+                    Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_CENTER,
+                    Element.ALIGN_CENTER, Element.ALIGN_CENTER, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
+                    Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_CENTER, Element.ALIGN_RIGHT, Element.ALIGN_CENTER
+            };
+            String[] hdrs = {
+                    "No", "Kode", "Pemodal", "Jenis", "Tgl Mulai", "Tenor",
+                    "Pokok Awal", "Sisa Des " + (fy - 1), "Byr Pokok", "Byr Bunga",
+                    "Ke", "Sisa Des " + fy, "Status"
+            };
+
+            List<NominatifKomparadorRow> co = rows.stream().filter(NominatifKomparadorRow::carryover).toList();
+            List<NominatifKomparadorRow> nw = rows.stream().filter(r -> !r.carryover()).toList();
+            DateTimeFormatter df = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+            PdfPTable t = styledTable(widths);
+            addHeaderRow(t, hdrs, aligns, F_TH_XS);
+
+            long[] coSum = new long[5];
+            if (!co.isEmpty()) {
+                addSpanBannerRow(t, "I. Pinjaman Pihak III Carryover (sebelum TA " + fy + ")", 13, ZEBRA, F_TOTAL_XS);
+                int idx = 0;
+                for (NominatifKomparadorRow r : co) {
+                    coSum[0] += r.pokokAwal().rupiah();
+                    coSum[1] += r.sisaAwalTahun().rupiah();
+                    coSum[2] += r.bayarPokokFy().rupiah();
+                    coSum[3] += r.bayarBungaFy().rupiah();
+                    coSum[4] += r.sisaPokokAkhir().rupiah();
+                    addRow(t, new String[]{
+                            String.valueOf(r.noUrut()), r.kodeTranche(), r.namaPemodal(), r.jenis(),
+                            r.tglMulai() == null ? "-" : r.tglMulai().format(df), r.tenorBulan() + " bln",
+                            r.pokokAwal().formatPlain(), r.sisaAwalTahun().formatPlain(),
+                            r.bayarPokokFy().formatPlain(), r.bayarBungaFy().formatPlain(),
+                            r.angsuranKe() + "X", r.sisaPokokAkhir().formatPlain(), r.status()
+                    }, aligns, F_TD_XS, idx++ % 2 == 1);
+                }
+                addRowStyled(t, new String[]{
+                        "", "", "Subtotal Carryover", "", "", "",
+                        Money.of(coSum[0]).formatPlain(), Money.of(coSum[1]).formatPlain(),
+                        Money.of(coSum[2]).formatPlain(), Money.of(coSum[3]).formatPlain(),
+                        "", Money.of(coSum[4]).formatPlain(), ""
+                }, aligns, F_TOTAL_XS, ZEBRA);
+            }
+
+            long[] nwSum = new long[5];
+            if (!nw.isEmpty()) {
+                addSpanBannerRow(t, "II. Pinjaman Pihak III Baru (TA " + fy + ")", 13, ZEBRA, F_TOTAL_XS);
+                int idx = 0;
+                for (NominatifKomparadorRow r : nw) {
+                    nwSum[0] += r.pokokAwal().rupiah();
+                    nwSum[1] += r.sisaAwalTahun().rupiah();
+                    nwSum[2] += r.bayarPokokFy().rupiah();
+                    nwSum[3] += r.bayarBungaFy().rupiah();
+                    nwSum[4] += r.sisaPokokAkhir().rupiah();
+                    addRow(t, new String[]{
+                            String.valueOf(r.noUrut()), r.kodeTranche(), r.namaPemodal(), r.jenis(),
+                            r.tglMulai() == null ? "-" : r.tglMulai().format(df), r.tenorBulan() + " bln",
+                            r.pokokAwal().formatPlain(), "-",
+                            r.bayarPokokFy().formatPlain(), r.bayarBungaFy().formatPlain(),
+                            r.angsuranKe() + "X", r.sisaPokokAkhir().formatPlain(), r.status()
+                    }, aligns, F_TD_XS, idx++ % 2 == 1);
+                }
+                addRowStyled(t, new String[]{
+                        "", "", "Subtotal Baru TA " + fy, "", "", "",
+                        Money.of(nwSum[0]).formatPlain(), "-",
+                        Money.of(nwSum[2]).formatPlain(), Money.of(nwSum[3]).formatPlain(),
+                        "", Money.of(nwSum[4]).formatPlain(), ""
+                }, aligns, F_TOTAL_XS, ZEBRA);
+            }
+
+            addRowStyled(t, new String[]{
+                    "", "", "JUMLAH SELURUHNYA (" + rows.size() + " tranche)", "", "", "",
+                    Money.of(coSum[0] + nwSum[0]).formatPlain(), Money.of(coSum[1] + nwSum[1]).formatPlain(),
+                    Money.of(coSum[2] + nwSum[2]).formatPlain(), Money.of(coSum[3] + nwSum[3]).formatPlain(),
+                    "", Money.of(coSum[4] + nwSum[4]).formatPlain(), ""
+            }, aligns, F_TOTAL_XS, TOTAL_BG);
+            doc.add(t);
+        });
+    }
+
+    private void addSpanBannerRow(PdfPTable t, String text, int colspan, Color bg, Font font) {
+        PdfPCell c = new PdfPCell(new Phrase(text, font));
+        c.setColspan(colspan);
+        c.setBackgroundColor(bg);
+        c.setPadding(3.5f);
+        c.setBorderColor(BORDER);
+        c.setBorderWidth(0.4f);
+        t.addCell(c);
     }
 
     public byte[] exportTabelaris(int fy, Integer month, boolean masuk, List<TabelarisRow> rows) {
@@ -299,10 +551,15 @@ public class PdfReportWriter {
     }
 
     public byte[] exportNominatifSimpanan1771V(int fy, List<NominatifSimpananRow> rows) {
-        return exportNominatifSimpanan1771V(fy, rows, 1);
+        return exportNominatifSimpanan1771V(fy, rows, 1, null);
     }
 
     public byte[] exportNominatifSimpanan1771V(int fy, List<NominatifSimpananRow> rows, int startPage) {
+        return exportNominatifSimpanan1771V(fy, rows, startPage, null);
+    }
+
+    public byte[] exportNominatifSimpanan1771V(int fy, List<NominatifSimpananRow> rows, int startPage,
+                                                 ReportingQueryService.UnallocatedDuesDrift drift) {
         final int PAGE1_ROWS = 23;
         final int CONT_ROWS = 22;
         final int prevFy = fy - 1;
@@ -385,6 +642,18 @@ public class PdfReportWriter {
                     addSimpananTotalRow(t, "Jumlah Seluruhnya", carried, aligns, TOTAL_BG);
                 }
                 doc.add(t);
+
+                if (isLast && drift != null && drift.hasDrift()) {
+                    long glWajib = carried[2] + drift.wajibDrift().rupiah();
+                    long glCrp = carried[0] + drift.crpjakDrift().rupiah();
+                    Paragraph note = new Paragraph(
+                            "Rekonsiliasi Buku Besar (BKM-IUR-ADJ belum dialokasi ke anggota): "
+                                    + "Wajib +" + drift.wajibDrift().formatRupiah() + " (Total GL: " + Money.of(glWajib).formatRupiah() + "), "
+                                    + "CRPJAK +" + drift.crpjakDrift().formatRupiah() + " (Total GL: " + Money.of(glCrp).formatRupiah() + ").",
+                            F_FOOTER);
+                    note.setSpacingBefore(4);
+                    doc.add(note);
+                }
 
                 Paragraph pg = new Paragraph("Halaman: " + (basePage + p), F_FOOTER);
                 pg.setAlignment(Element.ALIGN_RIGHT);

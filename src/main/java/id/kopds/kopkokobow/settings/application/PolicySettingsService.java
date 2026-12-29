@@ -42,15 +42,18 @@ public class PolicySettingsService {
                 getDouble(m, "pinjaman.crppu_max_persen", 6.0),
                 Money.of(getLong(m, "kas.batas_acc_ketua", 5_000_000L)),
 
-                getDouble(m, "shu.jasa_modal", 35.0),
-                getDouble(m, "shu.jasa_anggota", 25.0),
-                getDouble(m, "shu.dana_cadangan", 15.0),
-                getDouble(m, "shu.dana_pengurus", 7.5),
-                getDouble(m, "shu.dana_karyawan", 2.5),
+                getDouble(m, "shu.jasa_modal", 20.0),
+                getDouble(m, "shu.jasa_anggota", 20.0),
+                getDouble(m, "shu.dana_cadangan", 40.0),
+                getDouble(m, "shu.dana_pengurus", 5.0),
+                getDouble(m, "shu.dana_karyawan", 5.0),
                 getDouble(m, "shu.dana_pendidikan", 5.0),
-                getDouble(m, "shu.dana_sosial", 5.0),
+                getDouble(m, "shu.dana_sosial", 2.5),
                 getDouble(m, "shu.dana_pembangunan_daerah", 2.5),
-                getDouble(m, "shu.penyisihan_insentif", 2.5)
+                getDouble(m, "shu.penyisihan_insentif", 0.0),
+
+                getDouble(m, "shu.pph_final_persen", 0.5),
+                getDouble(m, "shu.insentif_pp_persen", 0.3)
         );
     }
 
@@ -87,6 +90,8 @@ public class PolicySettingsService {
         values.put("shu.dana_sosial", String.valueOf(policy.shuDanaSosial()));
         values.put("shu.dana_pembangunan_daerah", String.valueOf(policy.shuDanaPembDaerah()));
         values.put("shu.penyisihan_insentif", String.valueOf(policy.shuPenyisihanInsentif()));
+        values.put("shu.pph_final_persen", String.valueOf(policy.shuPphFinalPersen()));
+        values.put("shu.insentif_pp_persen", String.valueOf(policy.shuInsentifPpPersen()));
         settingsRepository.saveAll(values);
     }
 

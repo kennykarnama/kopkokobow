@@ -567,6 +567,117 @@ class ReportingAndShuRatTest {
         assertPdfValid(decPdf, 5);
     }
 
+    @Test
+    void yearEndProvisionsLpkOfficialFormatNeracaLajurNominatifKomparadorAnd1771V() throws Exception {
+        int fy = 2026;
+        LocalDate d = LocalDate.of(fy, 6, 15);
+
+        // Register 2 active members + 1 resigned zero-balance member
+        var nos = membershipService.getNextNumbers();
+        var m1 = membershipService.registerMember(new RegisterMemberCmd(
+                nos.nextNoAnggota(), nos.nextNoUrut(), "LPK TEST A", "081300000001", "Sumbawa", d,
+                Money.of(100_000), Money.of(150_000), Money.of(50_000), Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), "test A"
+        ), "bendahara").member();
+        var nos2 = membershipService.getNextNumbers();
+        var m2 = membershipService.registerMember(new RegisterMemberCmd(
+                nos2.nextNoAnggota(), nos2.nextNoUrut(), "LPK TEST B", "081300000002", "Sumbawa", d,
+                Money.of(100_000), Money.of(150_000), Money.of(50_000), Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), "test B"
+        ), "bendahara").member();
+        var nos3 = membershipService.getNextNumbers();
+        var mExit = membershipService.registerMember(new RegisterMemberCmd(
+                nos3.nextNoAnggota(), nos3.nextNoUrut(), "LPK TEST KELUAR", "081300000003", "Sumbawa", d,
+                Money.ZERO, Money.ZERO, Money.ZERO, Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), "test exit"
+        ), "bendahara").member();
+        jdbc.sql("UPDATE members SET status = 'KELUAR', tgl_keluar = '2026-07-31' WHERE id = :id")
+                .param("id", mExit.id()).update();
+
+        // Seed revenue so SHU & PPh Final are positive, plus Komparador tranche
+        accountingService.postJournal(JournalEntry.create(
+                "BKM-LPK-REV-" + System.nanoTime() % 10000, d, fy, "LOKET_COLLECTION",
+                "Pendapatan bunga uji LPK & provisi", "TEST", "LPK", "bendahara",
+                List.of(
+                        JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(20_000_000), m1.id(), "Kas"),
+                        JournalLine.credit(AccountCode.PENDAPATAN_BUNGA_SP.code(), Money.of(20_000_000), m1.id(), "Bunga SP")
+                )
+        ));
+        komparadorService.receiveCapital(new ReceiveCapitalCmd(
+                null, "Komparador LPK Test", LenderType.INDIVIDU,
+                "KMP-LPK-1", Money.of(50_000_000), Money.of(5_000_000), Money.of(500_000),
+                10, d, AccountCode.BANK_BRI.code(), "Test"
+        ), "bendahara");
+
+        // Post unallocated DUES_DRIFT_ADJ to verify drift banner calculation
+        accountingService.postJournal(JournalEntry.create(
+                "BKM-IUR-ADJ-TEST-" + System.nanoTime() % 10000, d, fy, "LOKET_COLLECTION",
+                "Drift uji", "DUES_DRIFT_ADJ", "2026-6", "bendahara",
+                List.of(
+                        JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(200_000), null, "Kas"),
+                        JournalLine.credit(AccountCode.SIMPANAN_WAJIB.code(), Money.of(100_000), null, "Wajib drift"),
+                        JournalLine.credit(AccountCode.CADANGAN_CRPJAK_DAUK.code(), Money.of(100_000), null, "CRPJAK drift")
+                )
+        ));
+
+        // 1. Pre-SHU year-end provisions (0.5% PPh Final, 0.3% Insentif PP)
+        var provPrev = shuRatService.previewYearEndProvisions(fy);
+        assertFalse(provPrev.alreadyPosted());
+        assertTrue(provPrev.pphFinalAmount().isPositive());
+        assertTrue(provPrev.insentifPpAmount().isPositive());
+        var provRes = shuRatService.postYearEndProvisions(fy, LocalDate.of(fy, 12, 31),
+                Money.of(10_000_000), Money.of(20_000_000), "bendahara");
+        assertEquals(Money.of(50_000), provRes.pphFinal());
+        assertEquals(Money.of(60_000), provRes.insentifPp());
+        assertThrows(DomainException.class, () ->
+                shuRatService.postYearEndProvisions(fy, LocalDate.of(fy, 12, 31), null, null, "bendahara"));
+
+        // 2. Verify official LPK (2101, 2201, 2202 under Ekuitas; 2102 under Kewajiban Jangka Panjang; 2306 & 2307 separate; balanced)
+        var phu = accountingService.getPhuSnapshot(fy);
+        var neraca = accountingService.getNeracaSnapshot(fy);
+        var lpk = reportingService.getLaporanPosisiKeuangan(fy);
+        assertTrue(lpk.balanced(), "LPK must balance, selisih=" + lpk.selisih());
+        assertEquals(neraca.totalAktiva(), lpk.totalAktiva());
+        assertEquals(neraca.totalPasiva(), lpk.totalPasiva());
+        assertTrue(lpk.pasivaRows().stream().anyMatch(r -> "2307".equals(r.accountCode()) && r.currentYear().equals(Money.of(60_000))));
+        assertTrue(lpk.pasivaRows().stream().anyMatch(r -> "2103".equals(r.accountCode()) && r.currentYear().equals(Money.of(50_000))));
+        assertExcelValid(excelWriter.exportPhuNeraca(fy, phu, neraca, lpk), "PHU (Laba Rugi)", "Neraca");
+        assertPdfValid(pdfWriter.exportPhuNeraca(fy, phu, neraca, lpk), 2);
+
+        // 3. Verify Nominatif Simpanan 1771-V: resigned zero-balance member excluded, EQUAL_POOL_SHARE applied, drift detected
+        var nomSimp = reportingService.getNominatifSimpanan(fy);
+        assertTrue(nomSimp.stream().noneMatch(r -> r.noAnggota() == mExit.noAnggota().value()), "Resigned zero-balance member must be excluded");
+        long maxCrp = nomSimp.stream().mapToLong(r -> r.crpjak().rupiah()).max().orElse(0L);
+        long minCrp = nomSimp.stream().mapToLong(r -> r.crpjak().rupiah()).min().orElse(0L);
+        assertTrue(maxCrp - minCrp <= 1L, "EQUAL_POOL_SHARE CRPJAK spread must be <= Rp 1, got " + (maxCrp - minCrp));
+        var drift = reportingService.getUnallocatedDuesDrift(fy);
+        assertTrue(drift.hasDrift());
+        assertEquals(Money.of(100_000), drift.wajibDrift());
+        assertEquals(Money.of(100_000), drift.crpjakDrift());
+        assertExcelValid(excelWriter.exportNominatifSimpanan1771V(fy, nomSimp, drift), "Nominatif 1771-V");
+        assertPdfValid(pdfWriter.exportNominatifSimpanan1771V(fy, nomSimp, 1, drift), 1);
+
+        // 4. Verify Neraca Lajur (10 columns — every D/K pair balanced) + Excel/PDF exports
+        var nl = reportingService.getNeracaLajur(fy);
+        assertTrue(nl.isAllBalanced(), "Every column pair in Neraca Lajur must be balanced");
+        assertEquals(phu.shuBersih(), nl.shuBersih());
+        assertExcelValid(excelWriter.exportNeracaLajur(nl), "Neraca Lajur");
+        assertPdfValid(pdfWriter.exportNeracaLajur(nl), 1);
+
+        // 5. Verify Nominatif Hutang Pihak III (Komparador) + Excel/PDF exports
+        var nomKmp = reportingService.getNominatifKomparador(fy);
+        assertTrue(nomKmp.stream().anyMatch(r -> "KMP-LPK-1".equals(r.kodeTranche())));
+        assertExcelValid(excelWriter.exportNominatifKomparador(fy, nomKmp), "Nominatif Pihak III");
+        assertPdfValid(pdfWriter.exportNominatifKomparador(fy, nomKmp), 1);
+
+        // 6. Close year & verify 2307 rolls forward into 2306 in nextYear
+        var closeRes = shuRatService.postShuCapitalizationAndClose(fy, LocalDate.of(fy, 12, 31), true, "bendahara");
+        assertTrue(closeRes.yearClosed());
+        var balNext = accountingService.getAccountBalances(fy + 1);
+        assertEquals(Money.ZERO, balNext.getOrDefault(AccountCode.PENYISIHAN_INSENTIF_BERJALAN.code(), Money.ZERO));
+        assertTrue(balNext.getOrDefault(AccountCode.PENYISIHAN_INSENTIF.code(), Money.ZERO).rupiah() >= 60_000L);
+    }
+
     private void assertPdfValid(byte[] bytes, int minPages) throws Exception {
         assertNotNull(bytes);
         assertTrue(bytes.length > 1500, "PDF file too small: " + bytes.length);

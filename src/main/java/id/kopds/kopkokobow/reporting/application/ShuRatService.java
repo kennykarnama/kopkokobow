@@ -40,6 +40,95 @@ public class ShuRatService {
         this.policyService = policyService;
     }
 
+    public YearEndProvisionPreview previewYearEndProvisions(int fiscalYear) {
+        KoperasiPolicy p = policyService.loadPolicy();
+        boolean alreadyPosted = isProvisionAlreadyPosted(fiscalYear);
+        boolean closed = isFiscalYearClosed(fiscalYear);
+        Money shuBefore = accountingService.getPhuSnapshot(fiscalYear).shuBersih();
+
+        Long rawRevBase = jdbc.sql("""
+                SELECT COALESCE(SUM(jl.credit), 0)
+                FROM journal_lines jl
+                JOIN journals j ON j.id = jl.journal_id
+                WHERE j.fiscal_year = :fy
+                  AND j.status = 'POSTED'
+                  AND j.journal_type <> 'OPENING_BALANCE'
+                  AND jl.account_code IN ('4101', '4102', '4103', '4104')
+                """)
+                .param("fy", fiscalYear).query(Long.class).single();
+        Long rawKasMasukBase = jdbc.sql("""
+                SELECT COALESCE(SUM(jl.debit), 0)
+                FROM journal_lines jl
+                JOIN journals j ON j.id = jl.journal_id
+                WHERE j.fiscal_year = :fy
+                  AND j.status = 'POSTED'
+                  AND j.journal_type <> 'OPENING_BALANCE'
+                  AND jl.account_code = '1101'
+                """)
+                .param("fy", fiscalYear).query(Long.class).single();
+
+        Money defaultPphBase = Money.of(Math.max(0L, rawRevBase == null ? 0L : rawRevBase));
+        Money defaultInsentifBase = Money.of(Math.max(0L, rawKasMasukBase == null ? 0L : rawKasMasukBase));
+        Money pphAmount = Money.of(pct(defaultPphBase.rupiah(), p.shuPphFinalPersen()));
+        Money insentifAmount = Money.of(pct(defaultInsentifBase.rupiah(), p.shuInsentifPpPersen()));
+        Money shuAfter = alreadyPosted ? shuBefore : shuBefore.minus(pphAmount).minus(insentifAmount);
+
+        return new YearEndProvisionPreview(
+                fiscalYear, alreadyPosted, closed,
+                p.shuPphFinalPersen(), defaultPphBase, pphAmount,
+                p.shuInsentifPpPersen(), defaultInsentifBase, insentifAmount,
+                shuBefore, shuAfter
+        );
+    }
+
+    @Transactional
+    public YearEndProvisionResult postYearEndProvisions(
+            int fiscalYear, LocalDate postDate, Money pphBaseOverride, Money insentifBaseOverride, String actor
+    ) {
+        if (isFiscalYearClosed(fiscalYear)) {
+            throw new DomainException("Tahun buku " + fiscalYear + " sudah ditutup.");
+        }
+        if (isProvisionAlreadyPosted(fiscalYear)) {
+            throw new DomainException("Provisi akhir tahun untuk TA " + fiscalYear + " sudah pernah diposting.");
+        }
+        YearEndProvisionPreview preview = previewYearEndProvisions(fiscalYear);
+        Money pphBase = (pphBaseOverride != null) ? pphBaseOverride : preview.defaultPphBase();
+        Money insentifBase = (insentifBaseOverride != null) ? insentifBaseOverride : preview.defaultInsentifBase();
+        if (pphBase.isNegative() || insentifBase.isNegative()) {
+            throw new DomainException("Dasar pengenaan provisi tidak boleh negatif.");
+        }
+        Money pphAmt = Money.of(pct(pphBase.rupiah(), preview.pphFinalPersen()));
+        Money insentifAmt = Money.of(pct(insentifBase.rupiah(), preview.insentifPpPersen()));
+        if (!pphAmt.isPositive() && !insentifAmt.isPositive()) {
+            throw new DomainException("Nilai PPh Final dan Penyisihan Insentif PP keduanya Rp 0.");
+        }
+
+        List<JournalLine> lines = new ArrayList<>();
+        if (pphAmt.isPositive()) {
+            lines.add(JournalLine.debit(AccountCode.BEBAN_PAJAK_PPH.code(), pphAmt, null,
+                    String.format("PPh Final %.2f%% x %s", preview.pphFinalPersen(), pphBase.formatRupiah())));
+            lines.add(JournalLine.credit(AccountCode.HUTANG_PAJAK_PPH.code(), pphAmt, null,
+                    "Hutang PPh Final TA " + fiscalYear));
+        }
+        if (insentifAmt.isPositive()) {
+            lines.add(JournalLine.debit(AccountCode.BEBAN_INSENTIF_PP.code(), insentifAmt, null,
+                    String.format("Penyisihan Insentif PP %.2f%% x %s", preview.insentifPpPersen(), insentifBase.formatRupiah())));
+            lines.add(JournalLine.credit(AccountCode.PENYISIHAN_INSENTIF_BERJALAN.code(), insentifAmt, null,
+                    "Penyisihan Insentif P & BP TA " + fiscalYear));
+        }
+
+        LocalDate date = postDate == null ? LocalDate.of(fiscalYear, 12, 31) : postDate;
+        String voucherNo = "PROVISI-AKHIR-" + fiscalYear;
+        accountingService.postJournal(JournalEntry.create(
+                voucherNo, date, fiscalYear, "YEAR_END_PROVISION",
+                "Provisi Akhir Tahun Pra-SHU TA " + fiscalYear + " (PPh Final & Insentif P & BP)",
+                "YEAR_END_PROVISION", String.valueOf(fiscalYear), actor, lines
+        ));
+
+        Money shuAfter = accountingService.getPhuSnapshot(fiscalYear).shuBersih();
+        return new YearEndProvisionResult(voucherNo, pphAmt, insentifAmt, shuAfter);
+    }
+
     public ShuAllocationPlan simulateShu(int fiscalYear) {
         KoperasiPolicy p = policyService.loadPolicy();
         Money shuBersih = accountingService.getPhuSnapshot(fiscalYear).shuBersih();
@@ -238,8 +327,21 @@ public class ShuRatService {
             for (AccountLine a : closing.assets()) {
                 addSignedOpeningLine(openLines, a, true, nextYear);
             }
+            // Roll 2307 (current-year Penyisihan Insentif) into 2306 (Sisa Insentif) for next year
+            Money combinedInsentif = Money.ZERO;
             for (AccountLine l : closing.liabilitiesAndReserves()) {
-                addSignedOpeningLine(openLines, l, false, nextYear);
+                if (AccountCode.PENYISIHAN_INSENTIF.code().equals(l.code())
+                        || AccountCode.PENYISIHAN_INSENTIF_BERJALAN.code().equals(l.code())) {
+                    combinedInsentif = combinedInsentif.plus(l.balance());
+                } else {
+                    addSignedOpeningLine(openLines, l, false, nextYear);
+                }
+            }
+            if (!combinedInsentif.isZero()) {
+                addSignedOpeningLine(openLines,
+                        new AccountLine(AccountCode.PENYISIHAN_INSENTIF.code(),
+                                "Sisa Insentif Pengurus dan Pengawas", combinedInsentif),
+                        false, nextYear);
             }
             for (AccountLine e : closing.equities()) {
                 addSignedOpeningLine(openLines, e, false, nextYear);
@@ -282,6 +384,15 @@ public class ShuRatService {
         }
     }
 
+    private boolean isProvisionAlreadyPosted(int fiscalYear) {
+        Long cnt = jdbc.sql("""
+                SELECT COUNT(*) FROM journals
+                WHERE fiscal_year = :fy AND journal_type = 'YEAR_END_PROVISION' AND status = 'POSTED'
+                """)
+                .param("fy", fiscalYear).query(Long.class).single();
+        return cnt != null && cnt > 0;
+    }
+
     private boolean isShuAlreadyPosted(int fiscalYear) {
         Long cnt = jdbc.sql("""
                 SELECT COUNT(*) FROM journals
@@ -319,6 +430,27 @@ public class ShuRatService {
         }
         return out;
     }
+
+    public record YearEndProvisionPreview(
+            int fiscalYear,
+            boolean alreadyPosted,
+            boolean fiscalYearClosed,
+            double pphFinalPersen,
+            Money defaultPphBase,
+            Money pphFinalAmount,
+            double insentifPpPersen,
+            Money defaultInsentifBase,
+            Money insentifPpAmount,
+            Money shuSebelumProvisi,
+            Money shuSetelahProvisi
+    ) {}
+
+    public record YearEndProvisionResult(
+            String voucherNo,
+            Money pphFinal,
+            Money insentifPp,
+            Money shuBersihAfter
+    ) {}
 
     public record ShuCloseResult(
             String shuVoucherNo,
