@@ -2531,7 +2531,7 @@ public class PdfReportWriter {
                     addThermalMeta(meta, "Pokok Pinjaman", pk.formatRupiah(), fSmall, fSmall);
                     String tr = data.tglRealisasiPinjaman() == null ? "-" : data.tglRealisasiPinjaman().format(dDash);
                     String tn = data.tenorBulan() == null ? "-" : data.tenorBulan() + "x";
-                    addThermalMeta(meta, "Realisasi / Lama", tr + " / " + tn, fSmall, fSmall);
+                    addThermalMeta(meta, "Realisasi / Jangka waktu", tr + " / " + tn, fSmall, fSmall);
                 }
                 doc.add(meta);
 
