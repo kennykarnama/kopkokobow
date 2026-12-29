@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.6.1](https://github.com/kennykarnama/kopkokobow/compare/v1.6.0...v1.6.1) (2026-12-29)
+
+### Bug Fixes
+
+* **reporting:** exclude reversal journals in LPK/Neraca Lajur/provisions and isolate active SHU basis ([70460e1](https://github.com/kennykarnama/kopkokobow/commit/70460e14a951eea1f8fa99ba89dca1b6b5ff1c0a))
+
 ## [1.6.0](https://github.com/kennykarnama/kopkokobow/compare/v1.5.1...v1.6.0) (2026-12-29)
 
 ### Features
