@@ -3,6 +3,16 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.3.0](https://github.com/kennykarnama/kopkokobow/compare/v1.2.0...v1.3.0) (2026-12-29)
+
+### Features
+
+* **receipt:** add Koperasi DHS logo to thermal ESC/POS receipts and previews ([17b4c0c](https://github.com/kennykarnama/kopkokobow/commit/17b4c0c50355d5212dcd4500081eac1d99b420e7))
+
+### Bug Fixes
+
+* **kontrol:** allocate rapel dues coverage per month and fix Kontrol Hutang arrears ([e7bf239](https://github.com/kennykarnama/kopkokobow/commit/e7bf239851ce80743a862de5e01ecbebd2effafe))
+
 ## 1.2.0 (2026-12-29)
 
 ### Features
