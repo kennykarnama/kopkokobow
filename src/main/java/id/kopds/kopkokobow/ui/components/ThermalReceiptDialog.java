@@ -7,6 +7,7 @@ import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.html.Anchor;
 import com.vaadin.flow.component.html.Div;
+import com.vaadin.flow.component.html.Image;
 import com.vaadin.flow.component.html.Pre;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.icon.VaadinIcon;
@@ -61,13 +62,28 @@ public class ThermalReceiptDialog extends Dialog {
                 .set("color", "#334155")
                 .set("font-weight", "600");
 
+        Image logo = new Image("images/koperasi-dhs-logo.png", "Logo Koperasi Dana Hidup Sejahtera");
+        logo.getStyle()
+                .set("width", "56px")
+                .set("height", "56px")
+                .set("object-fit", "contain")
+                .set("display", "block")
+                .set("margin", "0 auto 0.45rem auto");
+
         Pre preview = new Pre();
         preview.getStyle()
                 .set("font-family", "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
                 .set("font-size", "0.68rem")
                 .set("line-height", "1.3")
-                .set("background", "#ffffff")
                 .set("color", "#0f172a")
+                .set("margin", "0")
+                .set("padding", "0")
+                .set("background", "transparent")
+                .set("border", "none");
+
+        Div previewPaper = new Div(logo, preview);
+        previewPaper.getStyle()
+                .set("background", "#ffffff")
                 .set("border", "1px dashed #cbd5e1")
                 .set("border-radius", "6px")
                 .set("padding", "0.75rem")
@@ -82,7 +98,7 @@ public class ThermalReceiptDialog extends Dialog {
         allItemsCb.addValueChangeListener(e -> refreshPreview.run());
         refreshPreview.run();
 
-        Div body = new Div(copiesCombo, allItemsCb, printerBadge, preview);
+        Div body = new Div(copiesCombo, allItemsCb, printerBadge, previewPaper);
         body.getStyle().set("display", "flex").set("flex-direction", "column").set("gap", "0.4rem");
         add(body);
 

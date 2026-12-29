@@ -110,4 +110,88 @@ class ThermalReceiptTest {
         service.saveConfig(cfgFile, saved);
         assertEquals(saved, service.loadConfig(cfgFile));
     }
+
+    @Test
+    void escPosIncludesCenteredRasterLogoHeaderPerCopy() {
+        ThermalReceiptData receipt = new ThermalReceiptData(
+                "19 / BEND. / X / 2026",
+                LocalDate.of(2026, 10, 1),
+                LocalDate.of(2026, 10, 2),
+                256,
+                "KADEK BUDIARIANI",
+                "Kas Tunai",
+                true,
+                LocalDate.of(2026, 10, 1),
+                Money.of(5_000_000),
+                10,
+                Money.ZERO,
+                Money.ZERO,
+                Money.ZERO,
+                Money.ZERO,
+                Money.ZERO,
+                Money.of(50_000), 1.0,
+                Money.of(50_000), 1.0,
+                Money.of(50_000), 1.0,
+                Money.ZERO,
+                "-",
+                "10x (5.000.000)",
+                "",
+                "I Dewa Putu Ariyoga"
+        );
+
+        EscPosReceiptFormatter formatter = new EscPosReceiptFormatter();
+        byte[] raw = formatter.formatBytes(receipt, 2, true, true);
+
+        byte[] logoHeader = {0x1D, 0x76, 0x30, 0x00, 20, 0x00, (byte) 160, 0x00};
+        int count = 0;
+        int firstLogoIdx = -1;
+        for (int i = 0; i <= raw.length - logoHeader.length; i++) {
+            boolean match = true;
+            for (int j = 0; j < logoHeader.length; j++) {
+                if (raw[i + j] != logoHeader[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                count++;
+                if (firstLogoIdx < 0) firstLogoIdx = i;
+            }
+        }
+        assertEquals(2, count, "Expected one GS v 0 raster logo header per copy");
+
+        String headerText = "KOPERASI SIMPAN PINJAM DANA HIDUP SEJAHTERA";
+        String rawStr = new String(raw, StandardCharsets.US_ASCII);
+        int firstHeaderTextIdx = rawStr.indexOf(headerText);
+        assertTrue(firstLogoIdx > 0 && firstLogoIdx < firstHeaderTextIdx,
+                "Raster logo must appear before the organization title");
+
+        int payloadStart = firstLogoIdx + logoHeader.length;
+        int payloadLen = 20 * 160;
+        boolean hasBlackDot = false;
+        boolean hasWhiteSpace = false;
+        for (int i = payloadStart; i < payloadStart + payloadLen; i++) {
+            int val = raw[i] & 0xFF;
+            if (val != 0x00) hasBlackDot = true;
+            if (val != 0xFF) hasWhiteSpace = true;
+        }
+        assertTrue(hasBlackDot && hasWhiteSpace, "Raster logo payload must contain both black dots and white space");
+
+        byte[] testPage = formatter.formatTestPageBytes("IWARE XH-80UL", true);
+        boolean foundInTestPage = false;
+        for (int i = 0; i <= testPage.length - logoHeader.length; i++) {
+            boolean match = true;
+            for (int j = 0; j < logoHeader.length; j++) {
+                if (testPage[i + j] != logoHeader[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                foundInTestPage = true;
+                break;
+            }
+        }
+        assertTrue(foundInTestPage, "Test page must include the GS v 0 raster logo header");
+    }
 }

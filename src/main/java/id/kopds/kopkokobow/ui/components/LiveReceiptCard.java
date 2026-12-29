@@ -3,6 +3,7 @@ package id.kopds.kopkokobow.ui.components;
 import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.html.H3;
 import com.vaadin.flow.component.html.Hr;
+import com.vaadin.flow.component.html.Image;
 import com.vaadin.flow.component.html.Span;
 import id.kopds.kopkokobow.membership.domain.DuesMonthStatus;
 import id.kopds.kopkokobow.shared.domain.Money;
@@ -29,11 +30,18 @@ public class LiveReceiptCard extends Div {
 
         Div hdr = new Div();
         hdr.getStyle().set("text-align", "center").set("margin-bottom", "0.65rem");
+        Image logo = new Image("images/koperasi-dhs-logo.png", "Logo Koperasi Dana Hidup Sejahtera");
+        logo.getStyle()
+                .set("width", "48px")
+                .set("height", "48px")
+                .set("object-fit", "contain")
+                .set("display", "block")
+                .set("margin", "0 auto 0.35rem auto");
         H3 title = new H3("KOPERASI DANA HIDUP SEJAHTERA");
         title.getStyle().set("margin", "0").set("font-size", "0.95rem").set("letter-spacing", "0.02em");
         Div sub = new Div("Bukti Penerimaan Kas (BKM)");
         sub.getStyle().set("font-size", "0.78rem").set("color", "var(--kop-muted)");
-        hdr.add(title, sub);
+        hdr.add(logo, title, sub);
 
         voucherSpan.getStyle().set("font-size", "0.76rem").set("font-weight", "700").set("color", "var(--kop-primary)");
 

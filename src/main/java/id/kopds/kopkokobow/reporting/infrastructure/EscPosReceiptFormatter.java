@@ -5,9 +5,17 @@ import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData.SettlementDir
 import id.kopds.kopkokobow.membership.domain.MemberExitInvoiceData.SettledLoanLine;
 import id.kopds.kopkokobow.reporting.domain.ThermalReceiptData;
 import id.kopds.kopkokobow.shared.domain.Money;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -21,6 +29,11 @@ import java.util.List;
 public class EscPosReceiptFormatter {
 
     public static final int WIDTH = 48;
+    private static final Logger log = LoggerFactory.getLogger(EscPosReceiptFormatter.class);
+    private static final String LOGO_RESOURCE_PATH = "/META-INF/resources/images/koperasi-dhs-logo.png";
+    private static final int LOGO_TARGET_PX = 160;
+    private static volatile byte[] cachedLogoEscPos;
+
     private static final String LINE_EQ = "=".repeat(WIDTH);
     private static final String LINE_DASH = "-".repeat(WIDTH);
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd-MM-yyyy");
@@ -60,6 +73,10 @@ public class EscPosReceiptFormatter {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         write(out, CMD_INIT);
         write(out, CMD_ALIGN_CENTER);
+        byte[] logo = getLogoEscPosBytes();
+        if (logo.length > 0) {
+            write(out, logo);
+        }
         write(out, CMD_BOLD_ON);
         write(out, CMD_DBL_HEIGHT_ON);
         writeln(out, "KOPERASI DANA HIDUP SEJAHTERA");
@@ -125,6 +142,10 @@ public class EscPosReceiptFormatter {
 
     private void writeCopyBytes(ByteArrayOutputStream out, ThermalReceiptData data, int copyNumber, boolean showAll11Items) {
         write(out, CMD_ALIGN_CENTER);
+        byte[] logo = getLogoEscPosBytes();
+        if (logo.length > 0) {
+            write(out, logo);
+        }
         write(out, CMD_BOLD_ON);
         writeln(out, "KOPERASI SIMPAN PINJAM DANA HIDUP SEJAHTERA");
         write(out, CMD_BOLD_OFF);
@@ -280,6 +301,10 @@ public class EscPosReceiptFormatter {
         write(out, CMD_INIT);
         for (int c = 1; c <= safeCopies; c++) {
             write(out, CMD_ALIGN_CENTER);
+            byte[] logo = getLogoEscPosBytes();
+            if (logo.length > 0) {
+                write(out, logo);
+            }
             write(out, CMD_BOLD_ON);
             writeln(out, "KOPERASI SIMPAN PINJAM DANA HIDUP SEJAHTERA");
             write(out, CMD_BOLD_OFF);
@@ -449,6 +474,118 @@ public class EscPosReceiptFormatter {
 
     private Money safeMoney(Money m) {
         return m == null ? Money.ZERO : m;
+    }
+
+    private byte[] getLogoEscPosBytes() {
+        byte[] cached = cachedLogoEscPos;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (EscPosReceiptFormatter.class) {
+            if (cachedLogoEscPos == null) {
+                cachedLogoEscPos = buildEscPosRasterLogo(LOGO_RESOURCE_PATH, LOGO_TARGET_PX);
+            }
+            return cachedLogoEscPos;
+        }
+    }
+
+    byte[] buildEscPosRasterLogo(String resourcePath, int targetPx) {
+        try (InputStream in = EscPosReceiptFormatter.class.getResourceAsStream(resourcePath)) {
+            if (in == null) {
+                log.warn("Logo resource not found for thermal receipt: {}", resourcePath);
+                return new byte[0];
+            }
+            BufferedImage src = ImageIO.read(in);
+            if (src == null || src.getWidth() <= 0 || src.getHeight() <= 0) {
+                log.warn("Unable to decode logo image for thermal receipt: {}", resourcePath);
+                return new byte[0];
+            }
+
+            int width = Math.max(8, ((targetPx + 4) / 8) * 8);
+            int height = Math.max(8, (int) Math.round((double) src.getHeight() * width / src.getWidth()));
+
+            BufferedImage scaled = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = scaled.createGraphics();
+            try {
+                g.setColor(Color.WHITE);
+                g.fillRect(0, 0, width, height);
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.drawImage(src, 0, 0, width, height, null);
+            } finally {
+                g.dispose();
+            }
+
+            double[][] gray = new double[height][width];
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    int rgb = scaled.getRGB(x, y);
+                    int r = (rgb >> 16) & 0xFF;
+                    int gr = (rgb >> 8) & 0xFF;
+                    int b = rgb & 0xFF;
+                    double luma = 0.299 * r + 0.587 * gr + 0.114 * b;
+                    if (luma >= 245.0) {
+                        gray[y][x] = 255.0;
+                    } else if (luma <= 45.0) {
+                        gray[y][x] = 0.0;
+                    } else {
+                        gray[y][x] = Math.pow(luma / 255.0, 0.75) * 255.0;
+                    }
+                }
+            }
+
+            boolean[][] mono = new boolean[height][width];
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    double oldVal = gray[y][x];
+                    double newVal = oldVal < 128.0 ? 0.0 : 255.0;
+                    mono[y][x] = (newVal == 0.0);
+                    double err = oldVal - newVal;
+                    if (x + 1 < width) {
+                        gray[y][x + 1] += err * (7.0 / 16.0);
+                    }
+                    if (y + 1 < height) {
+                        if (x - 1 >= 0) {
+                            gray[y + 1][x - 1] += err * (3.0 / 16.0);
+                        }
+                        gray[y + 1][x] += err * (5.0 / 16.0);
+                        if (x + 1 < width) {
+                            gray[y + 1][x + 1] += err * (1.0 / 16.0);
+                        }
+                    }
+                }
+            }
+
+            int widthBytes = width / 8;
+            ByteArrayOutputStream out = new ByteArrayOutputStream(8 + widthBytes * height + 1);
+            out.write(0x1D);
+            out.write(0x76);
+            out.write(0x30);
+            out.write(0x00);
+            out.write(widthBytes & 0xFF);
+            out.write((widthBytes >> 8) & 0xFF);
+            out.write(height & 0xFF);
+            out.write((height >> 8) & 0xFF);
+
+            for (int y = 0; y < height; y++) {
+                for (int bx = 0; bx < widthBytes; bx++) {
+                    int b = 0;
+                    int xBase = bx * 8;
+                    for (int bit = 0; bit < 8; bit++) {
+                        if (mono[y][xBase + bit]) {
+                            b |= (1 << (7 - bit));
+                        }
+                    }
+                    out.write(b);
+                }
+            }
+            out.write(0x0A);
+            return out.toByteArray();
+        } catch (Throwable t) {
+            log.warn("Failed to encode ESC/POS raster logo from {}: {}", resourcePath, t.getMessage());
+            return new byte[0];
+        }
     }
 
     private void writeln(ByteArrayOutputStream out, String text) {
