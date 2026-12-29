@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.4.2](https://github.com/kennykarnama/kopkokobow/compare/v1.4.1...v1.4.2) (2026-12-29)
+
+### Bug Fixes
+
+* **receipt:** rename Realisasi / Lama to Realisasi / Jangka waktu ([e4867a8](https://github.com/kennykarnama/kopkokobow/commit/e4867a8ab4b635c786f6b57aaf7e69ca264567ca))
+
 ## [1.4.1](https://github.com/kennykarnama/kopkokobow/compare/v1.4.0...v1.4.1) (2026-12-29)
 
 ### Bug Fixes
