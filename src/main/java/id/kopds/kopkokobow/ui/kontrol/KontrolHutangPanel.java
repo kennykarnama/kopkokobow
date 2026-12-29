@@ -264,7 +264,10 @@ public class KontrolHutangPanel extends VerticalLayout {
             int idx = selectedRefMonth() - 1;
             MonthPayStatus ms = r.monthStatuses()[idx];
             if (ms == MonthPayStatus.PAID) {
-                HorizontalLayout box = new HorizontalLayout(paidIcon(), new Span(Money.of(r.totalPerMonth()[idx]).formatRupiah()));
+                String label = r.totalPerMonth()[idx] > 0
+                        ? Money.of(r.totalPerMonth()[idx]).formatRupiah()
+                        : "Tertutup rapel";
+                HorizontalLayout box = new HorizontalLayout(paidIcon(), new Span(label));
                 box.setSpacing(false);
                 box.setAlignItems(Alignment.CENTER);
                 box.getStyle().set("gap", "0.45rem").set("color", "#15803d").set("font-weight", "600");
@@ -340,10 +343,12 @@ public class KontrolHutangPanel extends VerticalLayout {
                     return s;
                 } else if (ms == MonthPayStatus.PAID) {
                     Span s = paidIcon();
-                    s.getElement().setAttribute("title",
-                            MONTHS_FULL[idx] + ": " + Money.of(r.totalPerMonth()[idx]).formatRupiah()
+                    String tip = r.totalPerMonth()[idx] > 0
+                            ? MONTHS_FULL[idx] + ": " + Money.of(r.totalPerMonth()[idx]).formatRupiah()
                                     + " (Pokok " + Money.of(r.pokokPerMonth()[idx]).formatPlain()
-                                    + " + Bunga " + Money.of(r.bungaPerMonth()[idx]).formatPlain() + ")");
+                                    + " + Bunga " + Money.of(r.bungaPerMonth()[idx]).formatPlain() + ")"
+                            : MONTHS_FULL[idx] + ": Tertutup rapel angsuran pokok";
+                    s.getElement().setAttribute("title", tip);
                     return s;
                 } else if (ms == MonthPayStatus.SETTLED) {
                     Span s = new Span("Lunas");

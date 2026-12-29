@@ -6,6 +6,9 @@ import id.kopds.kopkokobow.accounting.domain.AccountCode;
 import id.kopds.kopkokobow.accounting.domain.JournalEntry;
 import id.kopds.kopkokobow.accounting.domain.JournalLine;
 import id.kopds.kopkokobow.accounting.domain.JournalRepository;
+import id.kopds.kopkokobow.reporting.domain.DuesCoverageAllocator;
+import id.kopds.kopkokobow.reporting.domain.DuesCoverageAllocator.AllocatedDuesSlot;
+import id.kopds.kopkokobow.reporting.domain.DuesCoverageAllocator.CashDuesPayment;
 import id.kopds.kopkokobow.reporting.domain.ExcelImportPreview;
 import id.kopds.kopkokobow.reporting.domain.ExcelImportResult;
 import id.kopds.kopkokobow.reporting.domain.ImportedDuesEntry;
@@ -266,24 +269,42 @@ public class ExcelMigrationService {
             counts.memberCount++;
         }
 
-        // 2. Insert dues paid flags (no operational journals)
+        // 2. Insert dues coverage slots (no operational journals)
+        long[] duesRates = resolveMonthlyDuesRates();
+        Map<Long, List<CashDuesPayment>> snapshotDuesByMember = new LinkedHashMap<>();
         Set<String> seenDues = new HashSet<>();
         for (ImportedDuesEntry d : bundle.duesEntries()) {
             Long mid = memberIdByNo.get(d.noAnggota());
             if (mid == null || !seenDues.add(mid + ":" + d.fiscalYear() + ":" + d.month())) continue;
             LocalDate pDate = LocalDate.of(d.fiscalYear(), d.month(), 1);
-            jdbc.sql("""
-                    INSERT INTO dues_payments (member_id, fiscal_year, period_month, wajib_amount, dauk_amount, paid_date, status)
-                    VALUES (:mid, :fy, :month, :wajib, :dauk, :paidDate, 'POSTED')
-                    """)
-                    .param("mid", mid)
-                    .param("fy", d.fiscalYear())
-                    .param("month", d.month())
-                    .param("wajib", d.wajibAmount())
-                    .param("dauk", d.daukAmount())
-                    .param("paidDate", pDate.withDayOfMonth(pDate.lengthOfMonth()).toString())
-                    .update();
-            counts.duesCount++;
+            snapshotDuesByMember.computeIfAbsent(mid, k -> new ArrayList<>())
+                    .add(new CashDuesPayment(
+                            d.month(),
+                            d.wajibAmount(),
+                            d.daukAmount(),
+                            pDate.withDayOfMonth(pDate.lengthOfMonth()).toString(),
+                            null
+                    ));
+        }
+        for (Map.Entry<Long, List<CashDuesPayment>> entry : snapshotDuesByMember.entrySet()) {
+            Long mid = entry.getKey();
+            List<AllocatedDuesSlot> slots = DuesCoverageAllocator.allocateForMember(
+                    entry.getValue(), duesRates[0], duesRates[1]
+            );
+            for (AllocatedDuesSlot s : slots) {
+                jdbc.sql("""
+                        INSERT INTO dues_payments (member_id, fiscal_year, period_month, wajib_amount, dauk_amount, paid_date, status)
+                        VALUES (:mid, :fy, :month, :wajib, :dauk, :paidDate, 'POSTED')
+                        """)
+                        .param("mid", mid)
+                        .param("fy", fy)
+                        .param("month", s.periodMonth())
+                        .param("wajib", s.wajibAmount())
+                        .param("dauk", s.daukAmount())
+                        .param("paidDate", s.paidDate())
+                        .update();
+                counts.duesCount++;
+            }
         }
 
         // 3. Insert carryover & new loans at exact cutover sisa_pokok (plus historical loan_payments with journal_id = NULL)
@@ -426,6 +447,8 @@ public class ExcelMigrationService {
         for (TabelarisMonthBlock b : bundle.tabelarisKeluarMonths()) keluarByMonth.put(b.month(), b);
 
         // 5. Replay Months 1..cutoverMonth chronologically
+        long[] replayDuesRates = resolveMonthlyDuesRates();
+        Map<Long, List<CashDuesPayment>> replayDuesByMember = new LinkedHashMap<>();
         for (int m = 1; m <= bundle.cutoverMonth(); m++) {
             final int month = m;
             LocalDate monthStart = LocalDate.of(fy, month, 1);
@@ -489,18 +512,14 @@ public class ExcelMigrationService {
                 ));
                 counts.journalCount++;
 
-                jdbc.sql("""
-                        INSERT INTO dues_payments (member_id, fiscal_year, period_month, wajib_amount, dauk_amount, paid_date, journal_id, status)
-                        VALUES (:mid, :fy, :month, :wajib, :dauk, :paidDate, :jid, 'POSTED')
-                        """)
-                        .param("mid", mid)
-                        .param("fy", fy)
-                        .param("month", month)
-                        .param("wajib", d.wajibAmount())
-                        .param("dauk", d.daukAmount())
-                        .param("paidDate", monthEnd.toString())
-                        .param("jid", saved.id())
-                        .update();
+                replayDuesByMember.computeIfAbsent(mid, k -> new ArrayList<>())
+                        .add(new CashDuesPayment(
+                                month,
+                                d.wajibAmount(),
+                                d.daukAmount(),
+                                monthEnd.toString(),
+                                saved.id()
+                        ));
                 jdbc.sql("""
                         UPDATE member_savings
                         SET simpanan_wajib = simpanan_wajib + :w, crpjak_dauk = crpjak_dauk + :d, updated_at = :now
@@ -511,7 +530,6 @@ public class ExcelMigrationService {
                         .param("now", now)
                         .param("mid", mid)
                         .update();
-                counts.duesCount++;
             }
 
             // 5a2. Reconcile any Kontrol vs Tabelaris Kas Masuk residual using Tabelaris as ground truth
@@ -988,7 +1006,216 @@ public class ExcelMigrationService {
                 }
             }
         }
+
+        // Insert allocated per-period-month dues coverage rows while preserving original paid_date & journal_id
+        for (Map.Entry<Long, List<CashDuesPayment>> entry : replayDuesByMember.entrySet()) {
+            Long mid = entry.getKey();
+            List<AllocatedDuesSlot> slots = DuesCoverageAllocator.allocateForMember(
+                    entry.getValue(), replayDuesRates[0], replayDuesRates[1]
+            );
+            for (AllocatedDuesSlot s : slots) {
+                jdbc.sql("""
+                        INSERT INTO dues_payments (member_id, fiscal_year, period_month, wajib_amount, dauk_amount, paid_date, journal_id, status)
+                        VALUES (:mid, :fy, :month, :wajib, :dauk, :paidDate, :jid, 'POSTED')
+                        """)
+                        .param("mid", mid)
+                        .param("fy", fy)
+                        .param("month", s.periodMonth())
+                        .param("wajib", s.wajibAmount())
+                        .param("dauk", s.daukAmount())
+                        .param("paidDate", s.paidDate())
+                        .param("jid", s.journalId())
+                        .update();
+                counts.duesCount++;
+            }
+        }
         return counts;
+    }
+
+    public record DuesRepairSummary(
+            int fiscalYear,
+            int membersRepaired,
+            int rowsBefore,
+            int rowsAfter,
+            long totalWajibBefore,
+            long totalWajibAfter,
+            long totalDaukBefore,
+            long totalDaukAfter
+    ) {}
+
+    /**
+     * Idempotent repair for migrated lump-sum ("rapel") dues rows in an existing database.
+     * Splits multi-month payments across sequential {@code period_month} coverage slots
+     * while preserving each row's original {@code paid_date} and {@code journal_id}.
+     * Throws {@link DomainException} (rolling back the transaction) if any rupiah total differs.
+     */
+    @Transactional
+    public DuesRepairSummary repairLumpSumDuesCoverage(int fiscalYear) {
+        long[] rates = resolveMonthlyDuesRates();
+        long wajibRate = rates[0];
+        long daukRate = rates[1];
+
+        record ExistingDuesRow(long id, long memberId, int periodMonth, long wajib, long dauk, String paidDate, Long journalId) {}
+        List<ExistingDuesRow> allRows = jdbc.sql("""
+                SELECT id, member_id, period_month, wajib_amount, dauk_amount, paid_date, journal_id
+                FROM dues_payments
+                WHERE fiscal_year = :fy AND status = 'POSTED'
+                ORDER BY member_id ASC, period_month ASC, id ASC
+                """)
+                .param("fy", fiscalYear)
+                .query((rs, rowNum) -> {
+                    long jv = rs.getLong("journal_id");
+                    Long jid = rs.wasNull() ? null : jv;
+                    return new ExistingDuesRow(
+                            rs.getLong("id"),
+                            rs.getLong("member_id"),
+                            rs.getInt("period_month"),
+                            rs.getLong("wajib_amount"),
+                            rs.getLong("dauk_amount"),
+                            rs.getString("paid_date"),
+                            jid
+                    );
+                })
+                .list();
+
+        int rowsBefore = allRows.size();
+        long totalWajibBefore = 0L;
+        long totalDaukBefore = 0L;
+        Map<String, long[]> beforeByJournal = new HashMap<>();
+        Map<Long, List<ExistingDuesRow>> byMember = new LinkedHashMap<>();
+
+        for (ExistingDuesRow r : allRows) {
+            totalWajibBefore += r.wajib();
+            totalDaukBefore += r.dauk();
+            String jKey = r.journalId() == null ? "NULL" : String.valueOf(r.journalId());
+            long[] jTotals = beforeByJournal.computeIfAbsent(jKey, k -> new long[2]);
+            jTotals[0] += r.wajib();
+            jTotals[1] += r.dauk();
+            byMember.computeIfAbsent(r.memberId(), k -> new ArrayList<>()).add(r);
+        }
+
+        int membersRepaired = 0;
+        for (Map.Entry<Long, List<ExistingDuesRow>> entry : byMember.entrySet()) {
+            long mid = entry.getKey();
+            List<ExistingDuesRow> mRows = entry.getValue();
+            boolean anyOverRate = false;
+            Set<Integer> distinctMonths = new HashSet<>();
+            for (ExistingDuesRow r : mRows) {
+                distinctMonths.add(r.periodMonth());
+                if (r.wajib() > wajibRate || r.dauk() > daukRate) {
+                    anyOverRate = true;
+                }
+            }
+            if (!anyOverRate || distinctMonths.size() >= 12) {
+                continue;
+            }
+
+            List<CashDuesPayment> cashPayments = new ArrayList<>(mRows.size());
+            for (ExistingDuesRow r : mRows) {
+                LocalDate pd = parseDateSafe(r.paidDate());
+                int cashMonth = (pd != null && pd.getYear() == fiscalYear) ? pd.getMonthValue() : r.periodMonth();
+                cashPayments.add(new CashDuesPayment(cashMonth, r.wajib(), r.dauk(), r.paidDate(), r.journalId()));
+            }
+            List<AllocatedDuesSlot> slots = DuesCoverageAllocator.allocateForMember(cashPayments, wajibRate, daukRate);
+
+            jdbc.sql("DELETE FROM dues_payments WHERE member_id = :mid AND fiscal_year = :fy AND status = 'POSTED'")
+                    .param("mid", mid)
+                    .param("fy", fiscalYear)
+                    .update();
+
+            for (AllocatedDuesSlot s : slots) {
+                jdbc.sql("""
+                        INSERT INTO dues_payments (member_id, fiscal_year, period_month, wajib_amount, dauk_amount, paid_date, journal_id, status)
+                        VALUES (:mid, :fy, :month, :wajib, :dauk, :paidDate, :jid, 'POSTED')
+                        """)
+                        .param("mid", mid)
+                        .param("fy", fiscalYear)
+                        .param("month", s.periodMonth())
+                        .param("wajib", s.wajibAmount())
+                        .param("dauk", s.daukAmount())
+                        .param("paidDate", s.paidDate())
+                        .param("jid", s.journalId())
+                        .update();
+            }
+            membersRepaired++;
+        }
+
+        // Strict conservation check before commit
+        int[] rowsAfterBox = {0};
+        long[] wajibAfterBox = {0L};
+        long[] daukAfterBox = {0L};
+        Map<String, long[]> afterByJournal = new HashMap<>();
+        jdbc.sql("""
+                SELECT wajib_amount, dauk_amount, journal_id
+                FROM dues_payments
+                WHERE fiscal_year = :fy AND status = 'POSTED'
+                """)
+                .param("fy", fiscalYear)
+                .query((rs, rowNum) -> {
+                    rowsAfterBox[0]++;
+                    long w = rs.getLong("wajib_amount");
+                    long d = rs.getLong("dauk_amount");
+                    long jv = rs.getLong("journal_id");
+                    String jKey = rs.wasNull() ? "NULL" : String.valueOf(jv);
+                    wajibAfterBox[0] += w;
+                    daukAfterBox[0] += d;
+                    long[] jt = afterByJournal.computeIfAbsent(jKey, k -> new long[2]);
+                    jt[0] += w;
+                    jt[1] += d;
+                    return null;
+                })
+                .list();
+
+        if (wajibAfterBox[0] != totalWajibBefore || daukAfterBox[0] != totalDaukBefore) {
+            throw new DomainException("Perbaikan dues_payments dibatalkan: total rupiah berubah (Wajib "
+                    + wajibAfterBox[0] + " vs " + totalWajibBefore + ", DAUK "
+                    + daukAfterBox[0] + " vs " + totalDaukBefore + ").");
+        }
+        if (beforeByJournal.size() != afterByJournal.size()) {
+            throw new DomainException("Perbaikan dues_payments dibatalkan: jumlah journal_id berubah.");
+        }
+        for (Map.Entry<String, long[]> e : beforeByJournal.entrySet()) {
+            long[] after = afterByJournal.get(e.getKey());
+            if (after == null || after[0] != e.getValue()[0] || after[1] != e.getValue()[1]) {
+                throw new DomainException("Perbaikan dues_payments dibatalkan: total rupiah journal_id="
+                        + e.getKey() + " berubah.");
+            }
+        }
+
+        return new DuesRepairSummary(
+                fiscalYear,
+                membersRepaired,
+                rowsBefore,
+                rowsAfterBox[0],
+                totalWajibBefore,
+                wajibAfterBox[0],
+                totalDaukBefore,
+                daukAfterBox[0]
+        );
+    }
+
+    private long[] resolveMonthlyDuesRates() {
+        long wajibRate = DuesCoverageAllocator.DEFAULT_MONTHLY_RATE;
+        long daukRate = DuesCoverageAllocator.DEFAULT_MONTHLY_RATE;
+        try {
+            List<Map<String, Object>> rows = jdbc.sql("""
+                    SELECT setting_key, setting_value FROM app_settings
+                    WHERE setting_key IN ('iuran.wajib_bulanan', 'iuran.dauk_bulanan')
+                    """).query().listOfRows();
+            for (Map<String, Object> r : rows) {
+                String k = String.valueOf(r.get("setting_key"));
+                String v = r.get("setting_value") == null ? "" : String.valueOf(r.get("setting_value")).trim();
+                if (v.isEmpty()) continue;
+                long parsed = Long.parseLong(v);
+                if (parsed > 0) {
+                    if ("iuran.wajib_bulanan".equals(k)) wajibRate = parsed;
+                    else if ("iuran.dauk_bulanan".equals(k)) daukRate = parsed;
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall back to default Rp 15.000
+        }
+        return new long[]{wajibRate, daukRate};
     }
 
     // ==================== V1 BACKWARD-COMPATIBLE METHODS ====================
@@ -1046,23 +1273,44 @@ public class ExcelMigrationService {
         }
 
         int duesInserted = 0;
+        long[] v1Rates = resolveMonthlyDuesRates();
+        Map<Long, List<CashDuesPayment>> v1DuesByMember = new LinkedHashMap<>();
+        Map<Long, Integer> v1FyByMember = new HashMap<>();
         Set<String> seenDues = new HashSet<>();
         for (ImportedDuesEntry d : preview.duesEntries()) {
             Long memberId = memberIdByNo.get(d.noAnggota());
             if (memberId == null) continue;
             if (!seenDues.add(memberId + ":" + d.fiscalYear() + ":" + d.month())) continue;
-            jdbc.sql("""
-                    INSERT INTO dues_payments (member_id, fiscal_year, period_month, wajib_amount, dauk_amount, paid_date, status)
-                    VALUES (:mid, :fy, :month, :wajib, :dauk, :paidDate, 'POSTED')
-                    """)
-                    .param("mid", memberId)
-                    .param("fy", d.fiscalYear())
-                    .param("month", d.month())
-                    .param("wajib", d.wajibAmount())
-                    .param("dauk", d.daukAmount())
-                    .param("paidDate", String.format("%d-%02d-28", d.fiscalYear(), d.month()))
-                    .update();
-            duesInserted++;
+            v1FyByMember.putIfAbsent(memberId, d.fiscalYear());
+            v1DuesByMember.computeIfAbsent(memberId, k -> new ArrayList<>())
+                    .add(new CashDuesPayment(
+                            d.month(),
+                            d.wajibAmount(),
+                            d.daukAmount(),
+                            String.format("%d-%02d-28", d.fiscalYear(), d.month()),
+                            null
+                    ));
+        }
+        for (Map.Entry<Long, List<CashDuesPayment>> entry : v1DuesByMember.entrySet()) {
+            Long memberId = entry.getKey();
+            int dfy = v1FyByMember.get(memberId);
+            List<AllocatedDuesSlot> slots = DuesCoverageAllocator.allocateForMember(
+                    entry.getValue(), v1Rates[0], v1Rates[1]
+            );
+            for (AllocatedDuesSlot s : slots) {
+                jdbc.sql("""
+                        INSERT INTO dues_payments (member_id, fiscal_year, period_month, wajib_amount, dauk_amount, paid_date, status)
+                        VALUES (:mid, :fy, :month, :wajib, :dauk, :paidDate, 'POSTED')
+                        """)
+                        .param("mid", memberId)
+                        .param("fy", dfy)
+                        .param("month", s.periodMonth())
+                        .param("wajib", s.wajibAmount())
+                        .param("dauk", s.daukAmount())
+                        .param("paidDate", s.paidDate())
+                        .update();
+                duesInserted++;
+            }
         }
 
         int coCount = insertLoansV1(preview.carryoverLoans(), memberIdByNo);

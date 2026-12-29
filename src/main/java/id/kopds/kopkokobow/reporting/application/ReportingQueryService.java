@@ -1128,21 +1128,18 @@ public class ReportingQueryService {
 
         Map<Long, long[][]> byMember = new HashMap<>(); // [0]=wajib[12], [1]=dauk[12]
         jdbc.sql("""
-                SELECT member_id, period_month,
-                       COALESCE(SUM(wajib_amount), 0) AS wajib_amt,
-                       COALESCE(SUM(dauk_amount), 0) AS dauk_amt
+                SELECT member_id, period_month, paid_date, wajib_amount, dauk_amount
                 FROM dues_payments
                 WHERE fiscal_year = :fy AND status = 'POSTED'
-                GROUP BY member_id, period_month
                 """)
                 .param("fy", fiscalYear)
                 .query((rs, rowNum) -> {
                     long mid = rs.getLong("member_id");
-                    int pm = rs.getInt("period_month");
-                    if (pm >= 1 && pm <= 12) {
+                    int cashMonth = resolveCashMonth(rs.getString("paid_date"), fiscalYear, rs.getInt("period_month"));
+                    if (cashMonth >= 1 && cashMonth <= 12) {
                         long[][] arr = byMember.computeIfAbsent(mid, k -> new long[2][12]);
-                        arr[0][pm - 1] += rs.getLong("wajib_amt");
-                        arr[1][pm - 1] += rs.getLong("dauk_amt");
+                        arr[0][cashMonth - 1] += rs.getLong("wajib_amount");
+                        arr[1][cashMonth - 1] += rs.getLong("dauk_amount");
                     }
                     return null;
                 })
@@ -1651,46 +1648,89 @@ public class ReportingQueryService {
             }
 
             long lid = ((Number) row.get("id")).longValue();
+            String loanType = String.valueOf(row.get("loan_type"));
             String loanStatus = String.valueOf(row.get("status"));
             boolean isLunas = "LUNAS".equals(loanStatus);
+            boolean isJangkaPendek = "JANGKA_PENDEK".equals(loanType);
             int tenor = ((Number) row.get("tenor_bulan")).intValue();
+            long atb = ((Number) row.get("atb_bulanan")).longValue();
 
             long[] pokok = pokokByLoan.getOrDefault(lid, new long[12]);
             long[] bunga = bungaByLoan.getOrDefault(lid, new long[12]);
             long[] total = new long[12];
-            int lastPaidMonth = 0;
             long totalSetahun = 0L;
             for (int m = 1; m <= 12; m++) {
                 total[m - 1] = pokok[m - 1] + bunga[m - 1];
                 totalSetahun += total[m - 1];
-                if (total[m - 1] > 0) {
-                    lastPaidMonth = m;
-                }
             }
 
             int startMonth = 1;
-            if (tglRealisasi != null && tglRealisasi.getYear() == fiscalYear) {
+            if (isJangkaPendek && tglRealisasi != null && tenor > 0) {
+                LocalDate maturityDate = tglRealisasi.plusMonths(tenor);
+                if (maturityDate.getYear() > fiscalYear) {
+                    startMonth = 13;
+                } else if (maturityDate.getYear() == fiscalYear) {
+                    startMonth = maturityDate.getMonthValue();
+                } else {
+                    startMonth = 1;
+                }
+            } else if (tglRealisasi != null && tglRealisasi.getYear() == fiscalYear) {
                 startMonth = tglRealisasi.getMonthValue() + 1;
             }
 
             MonthPayStatus[] statuses = new MonthPayStatus[12];
             int paidCount = 0;
             int unpaidCount = 0;
-            for (int m = 1; m <= 12; m++) {
-                if (total[m - 1] > 0) {
-                    statuses[m - 1] = MonthPayStatus.PAID;
-                    paidCount++;
-                } else if (isLunas && m > lastPaidMonth) {
-                    statuses[m - 1] = MonthPayStatus.SETTLED;
-                } else if (m >= startMonth && m <= safeRef) {
-                    statuses[m - 1] = MonthPayStatus.UNPAID;
-                    unpaidCount++;
-                } else {
-                    statuses[m - 1] = MonthPayStatus.NOT_DUE;
+            if (isLunas) {
+                for (int m = 1; m <= 12; m++) {
+                    if (total[m - 1] > 0) {
+                        statuses[m - 1] = MonthPayStatus.PAID;
+                        paidCount++;
+                    } else if (m >= startMonth) {
+                        statuses[m - 1] = MonthPayStatus.SETTLED;
+                    } else {
+                        statuses[m - 1] = MonthPayStatus.NOT_DUE;
+                    }
+                }
+            } else {
+                for (int m = 1; m <= 12; m++) {
+                    if (total[m - 1] > 0) {
+                        statuses[m - 1] = MonthPayStatus.PAID;
+                        paidCount++;
+                    } else if (m >= startMonth && m <= safeRef) {
+                        statuses[m - 1] = MonthPayStatus.UNPAID;
+                        unpaidCount++;
+                    } else {
+                        statuses[m - 1] = MonthPayStatus.NOT_DUE;
+                    }
+                }
+
+                // Rapel principal coverage for active REGULER loans
+                if (!isJangkaPendek && atb > 0 && unpaidCount > 0) {
+                    long cumPokokUpToRef = 0L;
+                    for (int m = 1; m <= safeRef; m++) {
+                        cumPokokUpToRef += pokok[m - 1];
+                    }
+                    int pokokCovered = (int) (cumPokokUpToRef / atb);
+                    int paidInDueWindow = 0;
+                    for (int m = Math.max(1, startMonth); m <= safeRef; m++) {
+                        if (statuses[m - 1] == MonthPayStatus.PAID) {
+                            paidInDueWindow++;
+                        }
+                    }
+                    int extraCovered = Math.max(0, pokokCovered - paidInDueWindow);
+                    for (int m = Math.max(1, startMonth); m <= safeRef && extraCovered > 0; m++) {
+                        if (statuses[m - 1] == MonthPayStatus.UNPAID) {
+                            statuses[m - 1] = MonthPayStatus.PAID;
+                            paidCount++;
+                            unpaidCount--;
+                            extraCovered--;
+                        }
+                    }
                 }
             }
 
-            boolean unpaidInRef = statuses[safeRef - 1] == MonthPayStatus.UNPAID;
+            boolean unpaidInRef = !isLunas && statuses[safeRef - 1] == MonthPayStatus.UNPAID;
             boolean pastMaturity = !isLunas && tglRealisasi != null && tenor > 0
                     && !tglRealisasi.plusMonths(tenor).isAfter(endOfRefMonth);
 
@@ -1702,11 +1742,11 @@ public class ReportingQueryService {
                     ((Number) row.get("no_anggota")).intValue(),
                     String.valueOf(row.get("nama")),
                     hp,
-                    String.valueOf(row.get("loan_type")),
+                    loanType,
                     tglRealisasi,
                     tenor,
                     Money.of(((Number) row.get("pokok_awal")).longValue()),
-                    Money.of(((Number) row.get("atb_bulanan")).longValue()),
+                    Money.of(atb),
                     Money.of(((Number) row.get("sisa_pokok")).longValue()),
                     loanStatus,
                     pokok,
@@ -1930,6 +1970,16 @@ public class ReportingQueryService {
             case "LAINNYA" -> "REVERSAL".equals(jType) || "SHU_CLOSING".equals(jType);
             default -> true;
         };
+    }
+
+    private static int resolveCashMonth(String paidDateStr, int fiscalYear, int fallbackPeriodMonth) {
+        if (paidDateStr != null && !paidDateStr.isBlank()) {
+            LocalDate d = parseDateSafe(paidDateStr);
+            if (d != null && d.getYear() == fiscalYear) {
+                return d.getMonthValue();
+            }
+        }
+        return fallbackPeriodMonth;
     }
 
     private static LocalDate parseDateSafe(String raw) {
