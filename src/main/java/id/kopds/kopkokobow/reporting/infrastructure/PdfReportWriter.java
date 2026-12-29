@@ -2530,7 +2530,7 @@ public class PdfReportWriter {
                     Money pk = data.pokokPinjaman() == null ? Money.ZERO : data.pokokPinjaman();
                     addThermalMeta(meta, "Pokok Pinjaman", pk.formatRupiah(), fSmall, fSmall);
                     String tr = data.tglRealisasiPinjaman() == null ? "-" : data.tglRealisasiPinjaman().format(dDash);
-                    String tn = data.tenorBulan() == null ? "-" : data.tenorBulan() + "x";
+                    String tn = data.tenorBulan() == null ? "-" : data.tenorBulan() + " bulan";
                     addThermalMeta(meta, "Realisasi / Jangka waktu", tr + " / " + tn, fSmall, fSmall);
                 }
                 doc.add(meta);

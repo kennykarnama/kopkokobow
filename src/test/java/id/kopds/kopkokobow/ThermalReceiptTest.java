@@ -67,7 +67,7 @@ class ThermalReceiptTest {
         EscPosReceiptFormatter formatter = new EscPosReceiptFormatter();
         String preview = formatter.formatPlainTextPreview(receipt, 1, true);
         assertTrue(preview.contains("MODEL: KM"));
-        assertTrue(preview.contains("Realisasi / Jangka waktu"));
+        assertTrue(preview.contains("Realisasi / Jangka waktu: 01-10-2026 / 10 bulan"));
         assertTrue(preview.contains("KADEK BUDIARIANI"));
         assertTrue(preview.contains("1. Simpanan Pokok"));
         assertTrue(preview.contains("6. Pot. Adm Pinjaman"));
@@ -81,7 +81,7 @@ class ThermalReceiptTest {
         assertEquals(0x1B, raw[0] & 0xFF); // ESC @ init
         assertEquals(0x40, raw[1] & 0xFF);
         String rawStr = new String(raw, StandardCharsets.US_ASCII);
-        assertTrue(rawStr.contains("Realisasi / Jangka waktu"));
+        assertTrue(rawStr.contains("Realisasi / Jangka waktu: 01-10-2026 / 10 bulan"));
         assertTrue(rawStr.contains("LEMBAR 1: PENYETOR"));
         assertTrue(rawStr.contains("LEMBAR 2: BENDAHARA"));
         // Verify GS V 66 0 cut command present

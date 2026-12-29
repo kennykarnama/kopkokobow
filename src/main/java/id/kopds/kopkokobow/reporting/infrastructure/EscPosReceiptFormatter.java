@@ -118,7 +118,7 @@ public class EscPosReceiptFormatter {
         if (data.hasLoanInfo()) {
             sb.append(kvLine("Pokok Pinjaman", safeMoney(data.pokokPinjaman()).formatRupiah())).append('\n');
             String tglR = data.tglRealisasiPinjaman() == null ? "-" : data.tglRealisasiPinjaman().format(DATE_FMT);
-            String tenor = data.tenorBulan() == null ? "-" : data.tenorBulan() + "x";
+            String tenor = data.tenorBulan() == null ? "-" : data.tenorBulan() + " bulan";
             sb.append(kvLine("Realisasi / Jangka waktu", tglR + " / " + tenor)).append('\n');
         }
         sb.append(LINE_DASH).append('\n');
@@ -172,7 +172,7 @@ public class EscPosReceiptFormatter {
         if (data.hasLoanInfo()) {
             writeln(out, kvLine("Pokok Pinjaman", safeMoney(data.pokokPinjaman()).formatRupiah()));
             String tglR = data.tglRealisasiPinjaman() == null ? "-" : data.tglRealisasiPinjaman().format(DATE_FMT);
-            String tenor = data.tenorBulan() == null ? "-" : data.tenorBulan() + "x";
+            String tenor = data.tenorBulan() == null ? "-" : data.tenorBulan() + " bulan";
             writeln(out, kvLine("Realisasi / Jangka waktu", tglR + " / " + tenor));
         }
         writeln(out, LINE_DASH);
