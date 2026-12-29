@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.5.0](https://github.com/kennykarnama/kopkokobow/compare/v1.4.3...v1.5.0) (2026-12-29)
+
+### Features
+
+* **receipt:** add MODEL: KK thermal receipt and stamped signatures for KM & KK ([ed730d3](https://github.com/kennykarnama/kopkokobow/commit/ed730d31951ece9ba37ce67b88ec27e263881c7c))
+
 ## [1.4.3](https://github.com/kennykarnama/kopkokobow/compare/v1.4.2...v1.4.3) (2026-12-29)
 
 ### Bug Fixes
