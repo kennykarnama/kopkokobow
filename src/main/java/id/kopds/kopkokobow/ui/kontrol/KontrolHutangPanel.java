@@ -14,6 +14,7 @@ import com.vaadin.flow.component.icon.VaadinIcon;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.textfield.TextField;
+import com.vaadin.flow.data.renderer.ComponentRenderer;
 import com.vaadin.flow.data.value.ValueChangeMode;
 import com.vaadin.flow.server.streams.DownloadHandler;
 import id.kopds.kopkokobow.reporting.application.ReportingQueryService;
@@ -22,10 +23,12 @@ import id.kopds.kopkokobow.reporting.domain.MonthPayStatus;
 import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
 import id.kopds.kopkokobow.reporting.infrastructure.PoiExcelReportWriter;
 import id.kopds.kopkokobow.shared.domain.Money;
+import id.kopds.kopkokobow.shared.domain.MonthRangeFormatter;
 import id.kopds.kopkokobow.shared.domain.PageResult;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.IntConsumer;
@@ -223,13 +226,16 @@ public class KontrolHutangPanel extends VerticalLayout {
                 .set("margin", "0.45rem 0 0.55rem 0");
 
         Span ok = paidIcon();
+        Span rapel = rapelIcon();
         Span red = unpaidIcon();
         Span due = new Span("Jatuh Tempo");
         due.addClassName("kop-badge-warn");
         strip.add(
                 ok, new Span("= Sudah bayar"),
+                rapel, new Span("= Tertutup rapel"),
                 red, new Span("= Belum bayar"),
-                due, new Span("= Jatuh tempo (batas s/d akhir bulan bayar)")
+                due, new Span("= Jatuh tempo"),
+                new Span("  •  Klik baris untuk lihat rincian 12 bulan.")
         );
         return strip;
     }
@@ -264,13 +270,16 @@ public class KontrolHutangPanel extends VerticalLayout {
             int idx = selectedRefMonth() - 1;
             MonthPayStatus ms = r.monthStatuses()[idx];
             if (ms == MonthPayStatus.PAID) {
-                String label = r.totalPerMonth()[idx] > 0
-                        ? Money.of(r.totalPerMonth()[idx]).formatRupiah()
-                        : "Tertutup rapel";
-                HorizontalLayout box = new HorizontalLayout(paidIcon(), new Span(label));
+                boolean rapel = r.totalPerMonth()[idx] == 0;
+                String label = rapel
+                        ? "Tertutup rapel"
+                        : Money.of(r.totalPerMonth()[idx]).formatRupiah();
+                HorizontalLayout box = new HorizontalLayout(rapel ? rapelIcon() : paidIcon(), new Span(label));
                 box.setSpacing(false);
                 box.setAlignItems(Alignment.CENTER);
-                box.getStyle().set("gap", "0.45rem").set("color", "#15803d").set("font-weight", "600");
+                box.getStyle().set("gap", "0.45rem")
+                        .set("color", rapel ? "#0369a1" : "#15803d")
+                        .set("font-weight", "600");
                 return box;
             } else if (ms == MonthPayStatus.UNPAID) {
                 HorizontalLayout box = new HorizontalLayout(unpaidIcon(), new Span("Belum bayar"));
@@ -283,32 +292,90 @@ public class KontrolHutangPanel extends VerticalLayout {
                 s.addClassName("kop-badge-ok");
                 return s;
             }
+            String matLabel = formatMaturityLabel(r);
+            if ("JANGKA_PENDEK".equals(r.loanType()) && !matLabel.isEmpty()) {
+                Span s = new Span("Jatuh tempo " + matLabel);
+                s.addClassName("kop-cell-muted");
+                return s;
+            }
+            if (r.tglRealisasi() != null && r.tglRealisasi().getYear() == selectedYear()
+                    && r.tglRealisasi().getMonthValue() >= selectedRefMonth()) {
+                Span s = new Span("Belum jatuh tempo");
+                s.addClassName("kop-cell-muted");
+                return s;
+            }
             return new Span("");
-        }).setHeader("Status Bulan Ini").setWidth("180px").setFlexGrow(0);
+        }).setHeader("Status Bulan Ini").setWidth("185px").setFlexGrow(0);
 
         simpleGrid.addComponentColumn(r -> {
+            Div cell = new Div();
+            String matLabel = formatMaturityLabel(r);
+            HorizontalLayout badgeRow = new HorizontalLayout();
+            badgeRow.setSpacing(false);
+            badgeRow.setAlignItems(Alignment.CENTER);
+            badgeRow.getStyle().set("gap", "0.3rem").set("flex-wrap", "wrap");
+
             if (r.pastMaturity()) {
-                Span s = new Span("Jatuh Tempo");
+                Span s = new Span("Jatuh Tempo" + (matLabel.isEmpty() ? "" : " (" + matLabel + ")"));
                 s.addClassName("kop-badge-warn");
-                return s;
+                badgeRow.add(s);
+                if (r.unpaidMonthsCount() > 0) {
+                    Span u = new Span(r.unpaidMonthsCount() + " bln");
+                    u.addClassName("kop-badge-err");
+                    badgeRow.add(u);
+                }
+            } else if (r.unpaidMonthsCount() == 0) {
+                if ("LUNAS".equals(r.loanStatus())) {
+                    Span s = new Span("Lunas");
+                    s.addClassName("kop-badge-ok");
+                    badgeRow.add(s);
+                } else if ("JANGKA_PENDEK".equals(r.loanType()) && r.paidMonthsCount() == 0) {
+                    Span s = new Span("Belum jatuh tempo");
+                    s.addClassName("kop-badge-muted");
+                    badgeRow.add(s);
+                } else {
+                    Span s = new Span("Lancar");
+                    s.addClassName("kop-badge-ok");
+                    badgeRow.add(s);
+                }
+            } else {
+                Span s = new Span(r.unpaidMonthsCount() + " bulan");
+                s.addClassName(r.unpaidMonthsCount() >= 2 ? "kop-badge-err" : "kop-badge-warn");
+                badgeRow.add(s);
             }
-            if (r.unpaidMonthsCount() == 0) {
-                Span s = new Span("LUNAS".equals(r.loanStatus()) ? "Lunas" : "Lancar");
-                s.addClassName("kop-badge-ok");
-                return s;
+            cell.add(badgeRow);
+
+            if (r.paidMonthsCount() > 0) {
+                boolean hasRapel = hasRapelCoverage(r);
+                Div paidLine = new Div("Sudah: " + formatMonthsForStatus(r, MonthPayStatus.PAID, true)
+                        + (hasRapel ? " (incl. rapel)" : ""));
+                paidLine.addClassNames("kop-month-subtext", "kop-month-subtext-paid");
+                cell.add(paidLine);
             }
-            Span s = new Span(r.unpaidMonthsCount() + " bulan");
-            s.addClassName(r.unpaidMonthsCount() >= 2 ? "kop-badge-err" : "kop-badge-warn");
-            return s;
-        }).setHeader("Tunggakan").setWidth("125px").setFlexGrow(0);
+            if (r.unpaidMonthsCount() > 0) {
+                Div unpaidLine = new Div("Belum: " + formatMonthsForStatus(r, MonthPayStatus.UNPAID, false));
+                unpaidLine.addClassNames("kop-month-subtext", "kop-month-subtext-unpaid");
+                cell.add(unpaidLine);
+            }
+            if ("JANGKA_PENDEK".equals(r.loanType()) && !r.pastMaturity()
+                    && !"LUNAS".equals(r.loanStatus()) && !matLabel.isEmpty()) {
+                Div dueLine = new Div("Jatuh tempo: " + matLabel);
+                dueLine.addClassName("kop-month-subtext");
+                cell.add(dueLine);
+            }
+            return cell;
+        }).setHeader("Ringkasan & Tunggakan").setWidth("265px").setFlexGrow(1);
 
         simpleGrid.addColumn(KontrolHutangRow::noHp)
-                .setHeader("No. HP").setWidth("135px").setFlexGrow(0);
+                .setHeader("No. HP").setWidth("130px").setFlexGrow(0);
 
         if (!readOnly && onPayMember != null) {
             simpleGrid.addComponentColumn(r -> payButton(r.noAnggota(), !"LUNAS".equals(r.loanStatus())))
                     .setHeader("Aksi").setWidth("145px").setFlexGrow(0).setTextAlign(ColumnTextAlign.END);
         }
+
+        simpleGrid.setDetailsVisibleOnClick(true);
+        simpleGrid.setItemDetailsRenderer(new ComponentRenderer<>(this::buildHutangDetailPanel));
     }
 
     private void configureMatrixGrid() {
@@ -342,8 +409,9 @@ public class KontrolHutangPanel extends VerticalLayout {
                     s.getElement().setAttribute("title", "Belum bayar " + MONTHS_FULL[idx]);
                     return s;
                 } else if (ms == MonthPayStatus.PAID) {
-                    Span s = paidIcon();
-                    String tip = r.totalPerMonth()[idx] > 0
+                    boolean rapel = r.totalPerMonth()[idx] == 0;
+                    Span s = rapel ? rapelIcon() : paidIcon();
+                    String tip = !rapel
                             ? MONTHS_FULL[idx] + ": " + Money.of(r.totalPerMonth()[idx]).formatRupiah()
                                     + " (Pokok " + Money.of(r.pokokPerMonth()[idx]).formatPlain()
                                     + " + Bunga " + Money.of(r.bungaPerMonth()[idx]).formatPlain() + ")"
@@ -367,6 +435,88 @@ public class KontrolHutangPanel extends VerticalLayout {
             matrixGrid.addComponentColumn(r -> payButton(r.noAnggota(), !"LUNAS".equals(r.loanStatus())))
                     .setHeader("Aksi").setWidth("135px").setFlexGrow(0).setFrozenToEnd(true);
         }
+
+        matrixGrid.setDetailsVisibleOnClick(true);
+        matrixGrid.setItemDetailsRenderer(new ComponentRenderer<>(this::buildHutangDetailPanel));
+    }
+
+    private Div buildHutangDetailPanel(KontrolHutangRow r) {
+        Div panel = new Div();
+        panel.addClassName("kop-detail-panel");
+
+        String tipo = "JANGKA_PENDEK".equals(r.loanType()) ? "Sementara " + r.tenorBulan() + "X" : "Reguler " + r.tenorBulan() + "X";
+        String realStr = r.tglRealisasi() == null ? "-" : MonthRangeFormatter.formatShortDate(r.tglRealisasi().toString());
+        String matLabel = formatMaturityLabel(r);
+        Div hdr = new Div(r.noPk() + " • " + tipo
+                + " • Realisasi: " + realStr
+                + (matLabel.isEmpty() ? "" : " • Jatuh tempo: " + matLabel)
+                + " • ATB: " + r.angsuranPokokBulanan().formatRupiah()
+                + " • Sisa Pokok: " + r.sisaPokok().formatRupiah());
+        hdr.getStyle().set("font-size", "0.78rem").set("font-weight", "600").set("color", "var(--kop-text)");
+
+        Div grid = new Div();
+        grid.addClassName("kop-detail-month-grid");
+        for (int i = 0; i < 12; i++) {
+            MonthPayStatus ms = r.monthStatuses()[i];
+            Div card = new Div();
+            card.addClassName("kop-detail-month-card");
+            Div mTitle = new Div(MONTHS_FULL[i]);
+            mTitle.getStyle().set("font-weight", "700");
+
+            if (ms == MonthPayStatus.PAID) {
+                boolean rapel = r.totalPerMonth()[i] == 0;
+                card.addClassName(rapel ? "rapel" : "paid");
+                Div st = new Div(rapel ? "Tertutup rapel" : "Sudah bayar");
+                st.getStyle().set("font-weight", "600");
+                card.add(mTitle, st);
+                if (rapel) {
+                    card.add(new Div("Angsuran pokok rapel"));
+                } else {
+                    card.add(new Div("P: " + Money.of(r.pokokPerMonth()[i]).formatPlain()
+                            + " • B: " + Money.of(r.bungaPerMonth()[i]).formatPlain()));
+                }
+            } else if (ms == MonthPayStatus.UNPAID) {
+                card.addClassName("unpaid");
+                card.add(mTitle, new Div("Belum bayar"));
+            } else if (ms == MonthPayStatus.SETTLED) {
+                card.addClassName("settled");
+                card.add(mTitle, new Div("Lunas"));
+            } else {
+                card.addClassName("not-due");
+                card.add(mTitle, new Div("Belum jatuh tempo"));
+            }
+            grid.add(card);
+        }
+
+        panel.add(hdr, grid);
+        return panel;
+    }
+
+    private static String formatMaturityLabel(KontrolHutangRow r) {
+        if (r.tglRealisasi() == null || r.tenorBulan() <= 0) {
+            return "";
+        }
+        LocalDate m = r.tglRealisasi().plusMonths(r.tenorBulan());
+        return MONTHS_SHORT[m.getMonthValue() - 1] + " " + m.getYear();
+    }
+
+    private static boolean hasRapelCoverage(KontrolHutangRow r) {
+        for (int i = 0; i < 12; i++) {
+            if (r.monthStatuses()[i] == MonthPayStatus.PAID && r.totalPerMonth()[i] == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String formatMonthsForStatus(KontrolHutangRow r, MonthPayStatus target, boolean includeCount) {
+        List<Integer> months = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            if (r.monthStatuses()[i] == target) {
+                months.add(i + 1);
+            }
+        }
+        return MonthRangeFormatter.formatMonths(months, includeCount);
     }
 
     private Button payButton(int noAnggota, boolean enabled) {
@@ -462,6 +612,12 @@ public class KontrolHutangPanel extends VerticalLayout {
     private static Span paidIcon() {
         Span s = new Span(VaadinIcon.CHECK.create());
         s.addClassName("kop-cell-paid-icon");
+        return s;
+    }
+
+    private static Span rapelIcon() {
+        Span s = new Span(VaadinIcon.CHECK.create());
+        s.addClassName("kop-cell-rapel-icon");
         return s;
     }
 

@@ -1518,10 +1518,12 @@ public class ReportingQueryService {
 
         Map<Long, long[]> wajibByMember = new HashMap<>();
         Map<Long, long[]> daukByMember = new HashMap<>();
+        Map<Long, String[]> paidDateByMember = new HashMap<>();
         jdbc.sql("""
                 SELECT member_id, period_month,
                        COALESCE(SUM(wajib_amount), 0) AS w_amt,
-                       COALESCE(SUM(dauk_amount), 0) AS d_amt
+                       COALESCE(SUM(dauk_amount), 0) AS d_amt,
+                       MAX(paid_date) AS paid_dt
                 FROM dues_payments
                 WHERE fiscal_year = :fy AND status = 'POSTED'
                 GROUP BY member_id, period_month
@@ -1533,6 +1535,10 @@ public class ReportingQueryService {
                     if (pm >= 1 && pm <= 12) {
                         wajibByMember.computeIfAbsent(mid, k -> new long[12])[pm - 1] += rs.getLong("w_amt");
                         daukByMember.computeIfAbsent(mid, k -> new long[12])[pm - 1] += rs.getLong("d_amt");
+                        String pd = rs.getString("paid_dt");
+                        if (pd != null && !pd.isBlank()) {
+                            paidDateByMember.computeIfAbsent(mid, k -> new String[12])[pm - 1] = pd;
+                        }
                     }
                     return null;
                 })
@@ -1597,7 +1603,8 @@ public class ReportingQueryService {
                             unpaidInRef,
                             Money.of(totalWajib),
                             Money.of(totalWajibDauk),
-                            Money.of(unpaidCount * safeRate)
+                            Money.of(unpaidCount * safeRate),
+                            paidDateByMember.getOrDefault(mid, new String[12])
                     );
                 })
                 .list();

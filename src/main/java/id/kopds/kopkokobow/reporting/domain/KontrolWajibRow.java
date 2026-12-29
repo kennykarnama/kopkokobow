@@ -15,5 +15,6 @@ public record KontrolWajibRow(
         boolean unpaidInRefMonth,
         Money totalWajibSetahun,
         Money totalWajibDaukSetahun,
-        Money estimasiTunggakan
+        Money estimasiTunggakan,
+        String[] paidDatesPerMonth
 ) {}

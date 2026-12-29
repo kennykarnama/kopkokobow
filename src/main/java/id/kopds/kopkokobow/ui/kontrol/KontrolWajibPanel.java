@@ -13,6 +13,7 @@ import com.vaadin.flow.component.icon.VaadinIcon;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.textfield.TextField;
+import com.vaadin.flow.data.renderer.ComponentRenderer;
 import com.vaadin.flow.data.value.ValueChangeMode;
 import com.vaadin.flow.server.streams.DownloadHandler;
 import id.kopds.kopkokobow.reporting.application.ReportingQueryService;
@@ -22,10 +23,12 @@ import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
 import id.kopds.kopkokobow.reporting.infrastructure.PoiExcelReportWriter;
 import id.kopds.kopkokobow.settings.application.PolicySettingsService;
 import id.kopds.kopkokobow.shared.domain.Money;
+import id.kopds.kopkokobow.shared.domain.MonthRangeFormatter;
 import id.kopds.kopkokobow.shared.domain.PageResult;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.IntConsumer;
@@ -215,11 +218,13 @@ public class KontrolWajibPanel extends VerticalLayout {
                 .set("margin", "0.45rem 0 0.55rem 0");
 
         Span ok = paidIcon();
+        Span rapel = rapelIcon();
         Span red = unpaidIcon();
         strip.add(
                 ok, new Span("= Sudah bayar"),
+                rapel, new Span("= Bayar rapel (di bulan lain)"),
                 red, new Span("= Belum bayar"),
-                new Span("  •  Bulan mendatang dibiarkan kosong agar mudah dibaca.")
+                new Span("  •  Klik baris untuk lihat rincian 12 bulan.")
         );
         return strip;
     }
@@ -247,10 +252,18 @@ public class KontrolWajibPanel extends VerticalLayout {
             int idx = selectedRefMonth() - 1;
             MonthPayStatus ms = r.monthStatuses()[idx];
             if (ms == MonthPayStatus.PAID) {
-                HorizontalLayout box = new HorizontalLayout(paidIcon(), new Span(Money.of(r.wajibPerMonth()[idx]).formatRupiah()));
+                boolean rapel = isRapelMonth(r, idx);
+                String text = Money.of(r.wajibPerMonth()[idx]).formatRupiah() + (rapel ? " (rapel)" : "");
+                HorizontalLayout box = new HorizontalLayout(rapel ? rapelIcon() : paidIcon(), new Span(text));
                 box.setSpacing(false);
                 box.setAlignItems(Alignment.CENTER);
-                box.getStyle().set("gap", "0.45rem").set("color", "#15803d").set("font-weight", "600");
+                box.getStyle().set("gap", "0.4rem")
+                        .set("color", rapel ? "#0369a1" : "#15803d")
+                        .set("font-weight", "600");
+                String pd = getPaidDate(r, idx);
+                if (!pd.isBlank()) {
+                    box.getElement().setAttribute("title", "Dibayar tgl " + MonthRangeFormatter.formatShortDate(pd));
+                }
                 return box;
             } else if (ms == MonthPayStatus.UNPAID) {
                 HorizontalLayout box = new HorizontalLayout(unpaidIcon(), new Span("Belum bayar"));
@@ -261,26 +274,42 @@ public class KontrolWajibPanel extends VerticalLayout {
             } else {
                 return new Span("");
             }
-        }).setHeader("Status Bulan Ini").setWidth("175px").setFlexGrow(0);
+        }).setHeader("Status Bulan Ini").setWidth("185px").setFlexGrow(0);
 
         simpleGrid.addComponentColumn(r -> {
+            Div cell = new Div();
             if (r.unpaidMonthsCount() == 0) {
-                Span s = new Span("Lunas");
+                Span s = new Span("Lunas (" + r.paidMonthsCount() + "/12)");
                 s.addClassName("kop-badge-ok");
-                return s;
+                cell.add(s);
+            } else {
+                Span s = new Span(r.unpaidMonthsCount() + " bulan • " + r.estimasiTunggakan().formatRupiah());
+                s.addClassName(r.unpaidMonthsCount() >= 2 ? "kop-badge-err" : "kop-badge-warn");
+                cell.add(s);
             }
-            Span s = new Span(r.unpaidMonthsCount() + " bulan • " + r.estimasiTunggakan().formatRupiah());
-            s.addClassName(r.unpaidMonthsCount() >= 2 ? "kop-badge-err" : "kop-badge-warn");
-            return s;
-        }).setHeader("Tunggakan").setWidth("185px").setFlexGrow(0);
+            if (r.paidMonthsCount() > 0) {
+                Div paidLine = new Div("Sudah: " + formatMonthsForStatus(r, MonthPayStatus.PAID, true));
+                paidLine.addClassNames("kop-month-subtext", "kop-month-subtext-paid");
+                cell.add(paidLine);
+            }
+            if (r.unpaidMonthsCount() > 0) {
+                Div unpaidLine = new Div("Belum: " + formatMonthsForStatus(r, MonthPayStatus.UNPAID, false));
+                unpaidLine.addClassNames("kop-month-subtext", "kop-month-subtext-unpaid");
+                cell.add(unpaidLine);
+            }
+            return cell;
+        }).setHeader("Ringkasan & Tunggakan").setWidth("280px").setFlexGrow(1);
 
         simpleGrid.addColumn(KontrolWajibRow::noHp)
-                .setHeader("No. HP").setWidth("140px").setFlexGrow(0);
+                .setHeader("No. HP").setWidth("135px").setFlexGrow(0);
 
         if (!readOnly && onPayMember != null) {
             simpleGrid.addComponentColumn(r -> payButton(r.noAnggota()))
                     .setHeader("Aksi").setWidth("145px").setFlexGrow(0).setTextAlign(ColumnTextAlign.END);
         }
+
+        simpleGrid.setDetailsVisibleOnClick(true);
+        simpleGrid.setItemDetailsRenderer(new ComponentRenderer<>(this::buildWajibDetailPanel));
     }
 
     private void configureMatrixGrid() {
@@ -306,10 +335,15 @@ public class KontrolWajibPanel extends VerticalLayout {
                     s.getElement().setAttribute("title", "Belum bayar " + MONTHS_FULL[idx]);
                     return s;
                 } else if (ms == MonthPayStatus.PAID) {
-                    Span s = paidIcon();
+                    boolean rapel = isRapelMonth(r, idx);
+                    Span s = rapel ? rapelIcon() : paidIcon();
                     long dauk = r.daukPerMonth()[idx];
-                    String tip = "Wajib: " + Money.of(r.wajibPerMonth()[idx]).formatRupiah()
-                            + (dauk > 0 ? " • APJAK: " + Money.of(dauk).formatRupiah() : "");
+                    String pd = MonthRangeFormatter.formatShortDate(getPaidDate(r, idx));
+                    String tip = MONTHS_FULL[idx]
+                            + " • Wajib: " + Money.of(r.wajibPerMonth()[idx]).formatRupiah()
+                            + (dauk > 0 ? " • APJAK: " + Money.of(dauk).formatRupiah() : "")
+                            + (pd.isBlank() ? "" : " • Tgl bayar: " + pd)
+                            + (rapel ? " (Rapel)" : "");
                     s.getElement().setAttribute("title", tip);
                     return s;
                 }
@@ -325,6 +359,86 @@ public class KontrolWajibPanel extends VerticalLayout {
             matrixGrid.addComponentColumn(r -> payButton(r.noAnggota()))
                     .setHeader("Aksi").setWidth("135px").setFlexGrow(0).setFrozenToEnd(true);
         }
+
+        matrixGrid.setDetailsVisibleOnClick(true);
+        matrixGrid.setItemDetailsRenderer(new ComponentRenderer<>(this::buildWajibDetailPanel));
+    }
+
+    private Div buildWajibDetailPanel(KontrolWajibRow r) {
+        Div panel = new Div();
+        panel.addClassName("kop-detail-panel");
+
+        Div hdr = new Div("Rincian Iuran Tahun " + selectedYear() + " — " + r.nama()
+                + "  •  Total Wajib: " + r.totalWajibSetahun().formatRupiah()
+                + "  •  Total Wajib+APJAK: " + r.totalWajibDaukSetahun().formatRupiah());
+        hdr.getStyle().set("font-size", "0.78rem").set("font-weight", "600").set("color", "var(--kop-text)");
+
+        Div grid = new Div();
+        grid.addClassName("kop-detail-month-grid");
+        for (int i = 0; i < 12; i++) {
+            MonthPayStatus ms = r.monthStatuses()[i];
+            Div card = new Div();
+            card.addClassName("kop-detail-month-card");
+            Div mTitle = new Div(MONTHS_FULL[i]);
+            mTitle.getStyle().set("font-weight", "700");
+
+            if (ms == MonthPayStatus.PAID) {
+                boolean rapel = isRapelMonth(r, i);
+                card.addClassName(rapel ? "rapel" : "paid");
+                Div st = new Div(rapel ? "Lunas (Rapel)" : "Lunas");
+                st.getStyle().set("font-weight", "600");
+                Div amt = new Div("W: " + Money.of(r.wajibPerMonth()[i]).formatPlain()
+                        + (r.daukPerMonth()[i] > 0 ? " • A: " + Money.of(r.daukPerMonth()[i]).formatPlain() : ""));
+                card.add(mTitle, st, amt);
+                String pd = MonthRangeFormatter.formatShortDate(getPaidDate(r, i));
+                if (!pd.isBlank()) {
+                    Div dt = new Div("Tgl: " + pd);
+                    dt.getStyle().set("opacity", "0.85");
+                    card.add(dt);
+                }
+            } else if (ms == MonthPayStatus.UNPAID) {
+                card.addClassName("unpaid");
+                card.add(mTitle, new Div("Belum bayar"));
+            } else {
+                card.addClassName("not-due");
+                card.add(mTitle, new Div("Belum jatuh tempo"));
+            }
+            grid.add(card);
+        }
+
+        panel.add(hdr, grid);
+        return panel;
+    }
+
+    private static boolean isRapelMonth(KontrolWajibRow r, int monthIdx) {
+        if (r.monthStatuses()[monthIdx] != MonthPayStatus.PAID) return false;
+        String pd = getPaidDate(r, monthIdx);
+        if (pd.isBlank()) return false;
+        try {
+            String iso = pd.length() > 10 ? pd.substring(0, 10) : pd;
+            LocalDate d = LocalDate.parse(iso);
+            return d.getMonthValue() != (monthIdx + 1);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static String getPaidDate(KontrolWajibRow r, int monthIdx) {
+        String[] dates = r.paidDatesPerMonth();
+        if (dates == null || monthIdx < 0 || monthIdx >= dates.length || dates[monthIdx] == null) {
+            return "";
+        }
+        return dates[monthIdx].trim();
+    }
+
+    private static String formatMonthsForStatus(KontrolWajibRow r, MonthPayStatus target, boolean includeCount) {
+        List<Integer> months = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            if (r.monthStatuses()[i] == target) {
+                months.add(i + 1);
+            }
+        }
+        return MonthRangeFormatter.formatMonths(months, includeCount);
     }
 
     private Button payButton(int noAnggota) {
@@ -410,6 +524,12 @@ public class KontrolWajibPanel extends VerticalLayout {
     private static Span paidIcon() {
         Span s = new Span(VaadinIcon.CHECK.create());
         s.addClassName("kop-cell-paid-icon");
+        return s;
+    }
+
+    private static Span rapelIcon() {
+        Span s = new Span(VaadinIcon.CHECK.create());
+        s.addClassName("kop-cell-rapel-icon");
         return s;
     }
 

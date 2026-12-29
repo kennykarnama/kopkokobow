@@ -424,6 +424,96 @@ html, body {
     height: 14px;
 }
 
+.kop-cell-rapel-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 6px;
+    background: #e0f2fe;
+    color: #0369a1;
+    border: 1px solid #bae6fd;
+    vertical-align: middle;
+}
+
+.kop-cell-rapel-icon vaadin-icon {
+    width: 14px;
+    height: 14px;
+}
+
+.kop-month-subtext {
+    font-size: 0.72rem;
+    line-height: 1.3;
+    margin-top: 0.22rem;
+    color: var(--kop-muted);
+    white-space: normal;
+}
+
+.kop-month-subtext-paid {
+    color: #15803d;
+    font-weight: 500;
+}
+
+.kop-month-subtext-unpaid {
+    color: #b91c1c;
+    font-weight: 500;
+}
+
+.kop-detail-panel {
+    padding: 0.65rem 0.9rem;
+    background: #f8fafc;
+    border-top: 1px dashed var(--kop-border);
+    border-radius: 0 0 8px 8px;
+}
+
+.kop-detail-month-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 0.45rem;
+    margin-top: 0.45rem;
+}
+
+.kop-detail-month-card {
+    padding: 0.4rem 0.55rem;
+    border-radius: 8px;
+    border: 1px solid var(--kop-border);
+    background: #ffffff;
+    font-size: 0.73rem;
+    line-height: 1.25;
+}
+
+.kop-detail-month-card.paid {
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+    color: #166534;
+}
+
+.kop-detail-month-card.rapel {
+    background: #f0f9ff;
+    border-color: #bae6fd;
+    color: #075985;
+}
+
+.kop-detail-month-card.unpaid {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #991b1b;
+}
+
+.kop-detail-month-card.settled {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    color: #475569;
+}
+
+.kop-detail-month-card.not-due {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    color: #94a3b8;
+}
+
 .kop-cell-paid {
     color: #15803d;
     font-size: 0.84rem;

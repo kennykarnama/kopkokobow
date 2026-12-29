@@ -3,9 +3,11 @@ package id.kopds.kopkokobow.ui.components;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.button.ButtonVariant;
 import com.vaadin.flow.component.html.Div;
+import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import id.kopds.kopkokobow.membership.domain.DuesMonthStatus;
+import id.kopds.kopkokobow.shared.domain.MonthRangeFormatter;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +20,7 @@ import java.util.function.Consumer;
  */
 public class RapelMonthStrip extends VerticalLayout {
 
+    private final Div summaryStrip = new Div();
     private final Div grid = new Div();
     private final List<DuesMonthStatus> matrix = new ArrayList<>();
     private final Set<Integer> selectedMonths = new TreeSet<>();
@@ -46,8 +49,10 @@ public class RapelMonthStrip extends VerticalLayout {
         presets.getStyle().set("flex-wrap", "wrap").set("gap", "0.35rem");
         presets.setSpacing(false);
 
+        summaryStrip.addClassName("kop-month-subtext");
+        summaryStrip.getStyle().set("margin", "0");
         grid.addClassName("kop-month-grid");
-        add(presets, grid);
+        add(presets, summaryStrip, grid);
     }
 
     public void setMatrix(List<DuesMonthStatus> newMatrix) {
@@ -76,6 +81,7 @@ public class RapelMonthStrip extends VerticalLayout {
     }
 
     private void renderPills() {
+        updateSummaryStrip();
         grid.removeAll();
         for (DuesMonthStatus d : matrix) {
             Button pill = new Button();
@@ -85,9 +91,17 @@ public class RapelMonthStrip extends VerticalLayout {
                 pill.setText(d.shortLabel() + " ✓");
                 pill.addClassName("paid");
                 pill.setEnabled(false);
+                StringBuilder tip = new StringBuilder("Sudah lunas");
                 if (d.paidDate() != null) {
-                    pill.getElement().setAttribute("title", "Sudah lunas tgl " + d.paidDate());
+                    tip.append(" tgl ").append(MonthRangeFormatter.formatShortDate(d.paidDate().toString()));
                 }
+                if (d.wajibPaid() != null && d.wajibPaid().isPositive()) {
+                    tip.append(" • Wajib ").append(d.wajibPaid().formatRupiah());
+                }
+                if (d.daukPaid() != null && d.daukPaid().isPositive()) {
+                    tip.append(" + APJAK ").append(d.daukPaid().formatRupiah());
+                }
+                pill.getElement().setAttribute("title", tip.toString());
             } else if (selectedMonths.contains(d.month())) {
                 pill.setText(d.shortLabel() + " •");
                 pill.addClassName("selected");
@@ -98,6 +112,40 @@ public class RapelMonthStrip extends VerticalLayout {
             }
             grid.add(pill);
         }
+    }
+
+    private void updateSummaryStrip() {
+        summaryStrip.removeAll();
+        if (matrix.isEmpty()) {
+            return;
+        }
+        List<Integer> paid = new ArrayList<>();
+        List<Integer> unpaid = new ArrayList<>();
+        for (DuesMonthStatus d : matrix) {
+            if (d.paid()) {
+                paid.add(d.month());
+            } else {
+                unpaid.add(d.month());
+            }
+        }
+        if (unpaid.isEmpty()) {
+            Span ok = new Span("✓ Semua " + paid.size() + " bulan sudah lunas ("
+                    + MonthRangeFormatter.formatMonths(paid, false) + ")");
+            ok.addClassName("kop-month-subtext-paid");
+            summaryStrip.add(ok);
+            return;
+        }
+        if (!paid.isEmpty()) {
+            Span ok = new Span("Sudah bayar: " + MonthRangeFormatter.formatMonths(paid, false)
+                    + " (" + paid.size() + " bln)");
+            ok.addClassName("kop-month-subtext-paid");
+            summaryStrip.add(ok);
+            summaryStrip.add(new Span("  •  "));
+        }
+        Span un = new Span("Belum bayar: " + MonthRangeFormatter.formatMonths(unpaid, false)
+                + " (" + unpaid.size() + " bln)");
+        un.addClassName("kop-month-subtext-unpaid");
+        summaryStrip.add(un);
     }
 
     private void toggle(int month) {

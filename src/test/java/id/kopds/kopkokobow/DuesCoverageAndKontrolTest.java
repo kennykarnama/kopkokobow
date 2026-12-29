@@ -16,6 +16,7 @@ import id.kopds.kopkokobow.reporting.domain.KontrolIuranRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolWajibRow;
 import id.kopds.kopkokobow.reporting.domain.MonthPayStatus;
 import id.kopds.kopkokobow.shared.domain.Money;
+import id.kopds.kopkokobow.shared.domain.MonthRangeFormatter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -213,6 +214,11 @@ class DuesCoverageAndKontrolTest {
         assertEquals(12, kwKarmanta.paidMonthsCount());
         assertEquals(0, kwKarmanta.unpaidMonthsCount());
         assertFalse(kwKarmanta.unpaidInRefMonth());
+        assertNotNull(kwKarmanta.paidDatesPerMonth());
+        assertEquals(12, kwKarmanta.paidDatesPerMonth().length);
+        for (int i = 0; i < 12; i++) {
+            assertEquals("2026-07-31", kwKarmanta.paidDatesPerMonth()[i]);
+        }
 
         KontrolWajibRow kwNew = wajibRows.stream().filter(r -> r.noAnggota() == 9267).findFirst().orElseThrow();
         assertEquals(12, kwNew.paidMonthsCount());
@@ -277,6 +283,23 @@ class DuesCoverageAndKontrolTest {
         KontrolHutangRow rJp = rows.stream().filter(r -> "PK-T-JP".equals(r.noPk())).findFirst().orElseThrow();
         assertEquals(0, rJp.unpaidMonthsCount());
         assertEquals(MonthPayStatus.NOT_DUE, rJp.monthStatuses()[8]);
+    }
+
+    @Test
+    void monthRangeFormatterHandlesCommonRangesAndDates() {
+        assertEquals("-", MonthRangeFormatter.formatMonths(List.of(), true));
+        assertEquals("Jan", MonthRangeFormatter.formatMonths(List.of(1), true));
+        assertEquals("Jan, Feb", MonthRangeFormatter.formatMonths(List.of(2, 1), true));
+        assertEquals("Jan-Des (12 bln)", MonthRangeFormatter.formatMonths(List.of(1,2,3,4,5,6,7,8,9,10,11,12), true));
+        assertEquals("Jan-Des", MonthRangeFormatter.formatMonths(List.of(1,2,3,4,5,6,7,8,9,10,11,12), false));
+        assertEquals("Jan-Mar, Jun-Sep", MonthRangeFormatter.formatMonths(List.of(1,2,3,6,7,8,9), true));
+
+        boolean[] mask = new boolean[12];
+        mask[0] = mask[1] = mask[2] = mask[5] = mask[6] = mask[7] = mask[8] = true;
+        assertEquals("Jan-Mar, Jun-Sep", MonthRangeFormatter.formatMonthFlags(mask, true));
+
+        assertEquals("31-07-2026", MonthRangeFormatter.formatShortDate("2026-07-31"));
+        assertEquals("", MonthRangeFormatter.formatShortDate(null));
     }
 
     private long insertMember(int noAnggota, String nama, String tglGabung) {
