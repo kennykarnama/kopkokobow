@@ -15,4 +15,5 @@ public interface JournalRepository {
     Map<String, Money> sumNetBalancesByAccount(int fiscalYear);
     long countNonOpeningJournals();
     void deleteByJournalType(String journalType);
+    void deleteByJournalTypeAndFiscalYear(String journalType, int fiscalYear);
 }

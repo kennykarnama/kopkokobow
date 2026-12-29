@@ -47,7 +47,8 @@ import java.util.stream.Stream;
 public class PoiExcelWorkbookParser {
 
     private static final Pattern TENOR_PATTERN = Pattern.compile("(\\d+)\\s*[xX]");
-    private static final Pattern TRANCHE_PATTERN = Pattern.compile("^(.*?)\\((\\d+)\\s*[xX]\\)(.*)$");
+    private static final Pattern TRANCHE_PATTERN = Pattern.compile("^(.*?)\\((\\d+)\\s*[xX](?:\\s*lunas)?\\)(.*)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EXIT_HEADER_PATTERN = Pattern.compile(".*dik[e]?uarkan\\s+uang\\s+a/?n\\s*:?\\s*(.*)", Pattern.CASE_INSENSITIVE);
 
     private static final Map<Integer, String> KAS_MASUK_ACCOUNT_COLS = new LinkedHashMap<>();
     private static final Map<Integer, String> KAS_KELUAR_ACCOUNT_COLS = new LinkedHashMap<>();
@@ -194,35 +195,53 @@ public class PoiExcelWorkbookParser {
         Path kasMasukFile = findWorkbook(dir, "Tabelaris Kas Masuk.xlsx");
         Path kasKeluarFile = findWorkbook(dir, "Tabelaris Kas Keluar.xlsx");
         Path laporanFile = findWorkbook(dir, "Laporan Bulanan Bendahara.xlsx");
+        Path pihakTigaFile = findPihakTigaWorkbook(dir);
         Path supplementFile = findSupplementWorkbook(dir);
 
         if (simpananFile == null) {
             throw new DomainException("File wajib tidak ditemukan: Nominatif Simpanan Anggota.xlsx");
         }
 
-        // 1. Parse optional Cutover Supplement workbook
+        // 1. Parse optional Cutover Supplement workbook & Pihak III workbook
         Map<String, Long> supplementOpeningBalances = new LinkedHashMap<>();
         List<SupplementKomparadorTranche> komparadorTranches = new ArrayList<>();
         Map<Integer, String[]> contactByMemberNo = new HashMap<>();
         boolean hasSupplement = supplementFile != null;
         if (hasSupplement) {
             parseSupplementWorkbook(supplementFile, fiscalYear, supplementOpeningBalances, komparadorTranches, contactByMemberNo, anomalies);
-        } else {
-            anomalies.add(new MigrationAnomaly(
-                    Severity.BLOCKING_ERROR,
-                    "Cutover_Supplement_Template.xlsx",
-                    "-",
-                    0,
-                    "MISSING_CUTOVER_SUPPLEMENT",
-                    "File suplemen Cutover_Supplement_Template.xlsx tidak ditemukan. Saldo awal Kas Tunai (1101), Bank BRI (1102), Cadangan/Dana (2202, 2301–2306, 3201), dan tranche Komparador aktif belum tersedia.",
-                    "Klik 'Unduh Template Suplemen Cutover (.xlsx)', isi Neraca_Saldo_Awal & Komparador_Aktif, lalu sertakan bersama file Excel lainnya."
-            ));
+        }
+        boolean hasPihakTiga = pihakTigaFile != null;
+        if (hasPihakTiga && komparadorTranches.isEmpty()) {
+            parseKomparadorPihakTiga(pihakTigaFile, fiscalYear, komparadorTranches, anomalies);
+        }
+        if (!hasSupplement) {
+            if (hasPihakTiga && !komparadorTranches.isEmpty()) {
+                anomalies.add(new MigrationAnomaly(
+                        Severity.EXCEL_FORMULA_DRIFT,
+                        "Cutover_Supplement_Template.xlsx",
+                        "-",
+                        0,
+                        "PROVISIONAL_OPENING_BALANCE",
+                        "File Suplemen Cutover tidak ditemukan — saldo awal akun non-subledger (1101 Kas Tunai, 1102 Bank BRI, 2202 CRPPU, 2103 PPh, 2301–2306 Dana-dana, 3201 Dana Cadangan) menggunakan saldo sementara (provisional). Data sub-ledger Pihak III (" + komparadorTranches.size() + " tranche) berhasil dibaca dari " + pihakTigaFile.getFileName() + ".",
+                        "Setelah migrasi selesai, masukkan saldo akhir Neraca per 31 Des " + (fiscalYear - 1) + " melalui menu Pengaturan → Saldo Awal (Neraca)."
+                ));
+            } else {
+                anomalies.add(new MigrationAnomaly(
+                        Severity.BLOCKING_ERROR,
+                        "Cutover_Supplement_Template.xlsx",
+                        "-",
+                        0,
+                        "MISSING_CUTOVER_SUPPLEMENT",
+                        "File suplemen Cutover_Supplement_Template.xlsx tidak ditemukan. Saldo awal Kas Tunai (1101), Bank BRI (1102), Cadangan/Dana (2202, 2301–2306, 3201), dan tranche Komparador aktif belum tersedia.",
+                        "Klik 'Unduh Template Suplemen Cutover (.xlsx)', isi Neraca_Saldo_Awal & Komparador_Aktif, lalu sertakan bersama file Excel lainnya."
+                ));
+            }
         }
 
         // 2. Parse Kontrol Iuran lookup & monthly entries
         boolean hasKontrol = kontrolFile != null;
-        Map<String, KontrolMemberRow> kontrolByName = new HashMap<>();
-        Map<Integer, KontrolMemberRow> kontrolByNo = new HashMap<>();
+        Map<String, KontrolMemberRow> kontrolByName = new LinkedHashMap<>();
+        Map<Integer, KontrolMemberRow> kontrolByNo = new LinkedHashMap<>();
         if (hasKontrol) {
             parseKontrolRows(kontrolFile, fiscalYear, kontrolByName, kontrolByNo, anomalies);
         } else {
@@ -238,22 +257,21 @@ public class PoiExcelWorkbookParser {
         }
 
         // 3. Parse Nominatif Simpanan + merge Kontrol + Kontak + Largest-Remainder rounding
+        Map<Integer, KontrolMemberRow> matchedKontrolByCanonicalNo = new HashMap<>();
         List<MemberSnapshot> members = parseSimpananBundle(
-                simpananFile, fiscalYear, kontrolByName, kontrolByNo, contactByMemberNo, anomalies
+                simpananFile, fiscalYear, safeMonth, kontrolByName, kontrolByNo, contactByMemberNo,
+                matchedKontrolByCanonicalNo, anomalies
         );
-        Set<Integer> knownMemberNos = new HashSet<>();
-        Map<String, Integer> memberNoByNormName = new HashMap<>();
+        Map<Integer, MemberSnapshot> memberByNo = new HashMap<>();
         for (MemberSnapshot m : members) {
-            knownMemberNos.add(m.noAnggota());
-            memberNoByNormName.putIfAbsent(normalizeName(m.nama()), m.noAnggota());
+            memberByNo.put(m.noAnggota(), m);
         }
 
         // Build filtered dues entries from Kontrol (months 1..safeMonth)
         List<ImportedDuesEntry> duesEntries = new ArrayList<>();
         if (hasKontrol) {
             for (MemberSnapshot m : members) {
-                KontrolMemberRow kr = kontrolByNo.get(m.noAnggota());
-                if (kr == null) kr = kontrolByName.get(normalizeName(m.nama()));
+                KontrolMemberRow kr = matchedKontrolByCanonicalNo.get(m.noAnggota());
                 if (kr == null) continue;
                 for (int month = 1; month <= safeMonth; month++) {
                     long w = kr.monthlyWajib[month - 1];
@@ -270,7 +288,7 @@ public class PoiExcelWorkbookParser {
         List<LoanWithMonthlyPayments> carryoverLoans = new ArrayList<>();
         List<LoanWithMonthlyPayments> newYearLoans = new ArrayList<>();
         if (hasUtang) {
-            parseUtangBundle(utangFile, fiscalYear, knownMemberNos, carryoverLoans, newYearLoans, anomalies);
+            parseUtangBundle(utangFile, fiscalYear, memberByNo, members, carryoverLoans, newYearLoans, anomalies);
         } else {
             anomalies.add(new MigrationAnomaly(
                     Severity.AUTO_FIXED,
@@ -318,9 +336,45 @@ public class PoiExcelWorkbookParser {
                 ? parseTabelarisWorkbook(kasKeluarFile, fiscalYear, safeMonth, false, anomalies)
                 : List.of();
 
+        // 5b. Compare Kontrol monthly totals vs Tabelaris Kas Masuk ground truth (flag any drift!)
+        if (hasKontrol && !masukMonths.isEmpty()) {
+            Map<Integer, long[]> kontrolByMonth = new HashMap<>();
+            for (ImportedDuesEntry d : duesEntries) {
+                long[] arr = kontrolByMonth.computeIfAbsent(d.month(), k -> new long[2]);
+                arr[0] += d.wajibAmount();
+                arr[1] += d.daukAmount();
+            }
+            for (TabelarisMonthBlock mb : masukMonths) {
+                long kmWajib = 0L;
+                long kmApjak = 0L;
+                for (TabelarisExcelLine line : mb.lines()) {
+                    kmWajib += line.accountAmounts().getOrDefault("3102", 0L);
+                    kmApjak += line.accountAmounts().getOrDefault("2201", 0L);
+                }
+                long[] ko = kontrolByMonth.getOrDefault(mb.month(), new long[2]);
+                long diffW = kmWajib - ko[0];
+                long diffD = kmApjak - ko[1];
+                if (diffW != 0L || diffD != 0L) {
+                    anomalies.add(new MigrationAnomaly(
+                            Severity.EXCEL_FORMULA_DRIFT,
+                            "Kontrol Simpanan Wajib & CRPJAK.xlsx",
+                            "TA " + fiscalYear,
+                            0,
+                            "KONTROL_TABELARIS_DRIFT",
+                            "Bulan " + mb.month() + ": Selisih Kontrol vs Tabelaris Kas Masuk — "
+                                    + "Wajib Kontrol " + formatRp(ko[0]) + " vs Tabelaris " + formatRp(kmWajib)
+                                    + " (selisih " + formatRp(diffW) + "), "
+                                    + "APJAK Kontrol " + formatRp(ko[1]) + " vs Tabelaris " + formatRp(kmApjak)
+                                    + " (selisih " + formatRp(diffD) + ").",
+                            "Tabelaris Kas Masuk digunakan sebagai ground truth (posted sebagai jurnal penyesuaian BKM-IUR-ADJ) sehingga Kas Tunai tepat Rp 0. Tinjau kembali lembar Kontrol Bulan " + mb.month() + " untuk alokasi ke masing-masing anggota."
+                    ));
+                }
+            }
+        }
+
         // 6. Cross-attach loan deductions from Tabelaris Kas Masuk Group 2 (and optional Daftar Pinjam Uang)
         if (!newYearLoans.isEmpty() && !masukMonths.isEmpty()) {
-            attachLoanDeductionsFromTabelaris(newYearLoans, masukMonths);
+            attachLoanDeductionsFromTabelaris(newYearLoans, masukMonths, anomalies);
         }
         if (!newYearLoans.isEmpty() && laporanFile != null) {
             attachMissingLoanDeductionsFromDaftarPinjam(newYearLoans, laporanFile);
@@ -493,13 +547,21 @@ public class PoiExcelWorkbookParser {
             }
             for (int r = 4; r <= sheet.getLastRowNum(); r++) {
                 Row row = sheet.getRow(r);
-                if (row == null) continue;
+                if (row == null || isColumnNumberHeaderRow(row)) continue;
                 Integer noUrt = getInteger(row, 0);
                 Integer noAgt = getInteger(row, 1);
                 String nama = getString(row, 2).trim();
-                if (noUrt == null || noAgt == null || nama.isBlank()) continue;
+                if (noAgt == null || nama.isBlank() || nama.matches("\\d+")) continue;
                 String upper = nama.toUpperCase(Locale.ROOT);
                 if (upper.equals("N A M A") || upper.equals("NAMA") || upper.contains("JUMLAH")) continue;
+                if (noUrt == null) {
+                    anomalies.add(new MigrationAnomaly(
+                            Severity.AUTO_FIXED, fileName, sheet.getSheetName(), r + 1,
+                            "KONTROL_BLANK_NO_URUT",
+                            "Baris Kontrol No. Anggota " + noAgt + " (" + upper + ") tidak memiliki No. Urut — tetap dipulihkan.",
+                            "Lengkapi kolom No. Urut pada file Kontrol jika diperlukan."
+                    ));
+                }
 
                 KontrolMemberRow kr = new KontrolMemberRow();
                 kr.noAnggota = noAgt;
@@ -523,24 +585,67 @@ public class PoiExcelWorkbookParser {
         }
     }
 
+    private KontrolMemberRow findMatchingKontrol(
+            String normName,
+            int noAgt,
+            Map<String, KontrolMemberRow> kontrolByName,
+            Map<Integer, KontrolMemberRow> kontrolByNo,
+            Set<KontrolMemberRow> used
+    ) {
+        KontrolMemberRow byName = kontrolByName.get(normName);
+        if (byName != null && !used.contains(byName)) return byName;
+
+        KontrolMemberRow bestFuzzy = null;
+        double bestScore = 0.0;
+        for (KontrolMemberRow kr : kontrolByName.values()) {
+            if (used.contains(kr)) continue;
+            double score = fuzzyNameScore(normName, normalizeName(kr.nama));
+            if (score > bestScore && score >= 0.78) {
+                bestScore = score;
+                bestFuzzy = kr;
+            }
+        }
+        if (bestFuzzy != null) return bestFuzzy;
+
+        KontrolMemberRow byNo = kontrolByNo.get(noAgt);
+        if (byNo != null && !used.contains(byNo) && fuzzyNameScore(normName, normalizeName(byNo.nama)) >= 0.45) {
+            return byNo;
+        }
+        return null;
+    }
+
+    private int firstDuesMonth(KontrolMemberRow kr) {
+        if (kr == null) return 0;
+        for (int m = 0; m < 12; m++) {
+            if (kr.monthlyWajib[m] > 0 || kr.monthlyDauk[m] > 0) return m + 1;
+        }
+        return 0;
+    }
+
     private List<MemberSnapshot> parseSimpananBundle(
             Path file,
             int fiscalYear,
+            int cutoverMonth,
             Map<String, KontrolMemberRow> kontrolByName,
             Map<Integer, KontrolMemberRow> kontrolByNo,
             Map<Integer, String[]> contactByMemberNo,
+            Map<Integer, KontrolMemberRow> matchedKontrolByCanonicalNo,
             List<MigrationAnomaly> anomalies
     ) {
         String fileName = file.getFileName().toString();
         record RawMem(
                 int noUrut, int noAnggota, String nama, String hp, String alamat,
                 double rawCrpjakOpening, double rawCrpjakClosing,
-                long pokok, long wajibOpening, long wajibClosing,
+                long pokokOpening, long pokok, int joinMonth,
+                long wajibOpening, long wajibClosing,
                 long swkOpening, long swkYtd, long swkClosing,
                 long sukarelaOpening, long sukarelaYtd, long sukarelaClosing
         ) {}
         List<RawMem> raws = new ArrayList<>();
         Set<Integer> seen = new HashSet<>();
+        Set<KontrolMemberRow> usedKontrol = new HashSet<>();
+        int maxNoAnggota = 0;
+        int maxNoUrut = 0;
 
         long sumPokok = 0L, sumWajib = 0L, sumSwk = 0L, sumSukarela = 0L, sumTotalCol12 = 0L;
         int summaryRowNum = -1;
@@ -555,7 +660,7 @@ public class PoiExcelWorkbookParser {
 
             for (int r = 5; r <= sheet.getLastRowNum(); r++) {
                 Row row = sheet.getRow(r);
-                if (row == null) continue;
+                if (row == null || isColumnNumberHeaderRow(row)) continue;
                 String c0Text = getString(row, 0).trim().toLowerCase(Locale.ROOT);
                 if (c0Text.contains("jumlah seluruhnya")) {
                     summaryRowNum = r + 1;
@@ -570,7 +675,7 @@ public class PoiExcelWorkbookParser {
                 Integer noUrt = getInteger(row, 0);
                 Integer noAgt = getInteger(row, 1);
                 String nama = getString(row, 2).trim();
-                if (noUrt == null || noAgt == null || nama.isBlank()) continue;
+                if (noUrt == null || noAgt == null || nama.isBlank() || nama.matches("\\d+")) continue;
                 String upperNama = nama.toUpperCase(Locale.ROOT);
                 if (upperNama.equals("N A M A") || upperNama.equals("NAMA") || upperNama.contains("JUMLAH")) continue;
 
@@ -595,17 +700,26 @@ public class PoiExcelWorkbookParser {
                         continue;
                     }
                 }
+                if (noAgt > maxNoAnggota) maxNoAnggota = noAgt;
+                if (noUrt > maxNoUrut) maxNoUrut = noUrt;
 
-                KontrolMemberRow kr = kontrolByNo.get(noAgt);
-                if (kr == null) kr = kontrolByName.get(normName);
+                KontrolMemberRow kr = findMatchingKontrol(normName, noAgt, kontrolByName, kontrolByNo, usedKontrol);
+                if (kr != null) {
+                    usedKontrol.add(kr);
+                    matchedKontrolByCanonicalNo.put(noAgt, kr);
+                }
+
+                boolean isNewMember = (kr != null && kr.wajibPrev == 0L && kr.daukPrevRaw == 0.0 && firstDuesMonth(kr) > 0);
+                int joinMonth = isNewMember ? firstDuesMonth(kr) : 0;
 
                 double simCrpjakRaw = getDouble(row, 3);
-                double crpjakOpenRaw = (kr != null && kr.daukPrevRaw > 0) ? kr.daukPrevRaw : simCrpjakRaw;
+                double crpjakOpenRaw = isNewMember ? 0.0 : ((kr != null && kr.daukPrevRaw > 0) ? kr.daukPrevRaw : simCrpjakRaw);
                 double crpjakCloseRaw = (kr != null && kr.daukTotalRaw > 0) ? kr.daukTotalRaw : simCrpjakRaw;
 
                 long pokok = Math.round(getDouble(row, 4));
+                long pokokOpening = isNewMember ? 0L : pokok;
                 long simWajib = Math.round(getDouble(row, 5));
-                long wajibOpen = (kr != null && (kr.wajibPrev > 0 || kr.wajibFy > 0)) ? kr.wajibPrev : simWajib;
+                long wajibOpen = isNewMember ? 0L : ((kr != null && (kr.wajibPrev > 0 || kr.wajibFy > 0)) ? kr.wajibPrev : simWajib);
                 long wajibClose = (kr != null && kr.wajibTotal > 0) ? Math.max(simWajib, kr.wajibTotal) : simWajib;
 
                 long swkOpen = Math.round(getDouble(row, 6));
@@ -636,9 +750,49 @@ public class PoiExcelWorkbookParser {
                 raws.add(new RawMem(
                         noUrt, noAgt, upperNama, contact[0], contact[1],
                         crpjakOpenRaw, crpjakCloseRaw,
-                        pokok, wajibOpen, wajibClose,
+                        pokokOpening, pokok, joinMonth, wajibOpen, wajibClose,
                         swkOpen, swkYtd, swkClose,
                         skrOpen, skrYtd, skrClose
+                ));
+            }
+
+            // Include any new fiscal-year members present in Kontrol (up to cutoverMonth) but not yet added to Nominatif Simpanan
+            List<KontrolMemberRow> unmatchedNew = new ArrayList<>();
+            for (KontrolMemberRow kr : kontrolByName.values()) {
+                if (usedKontrol.contains(kr)) continue;
+                int fm = firstDuesMonth(kr);
+                if (kr.wajibPrev == 0L && kr.daukPrevRaw == 0.0 && fm > 0 && fm <= cutoverMonth) {
+                    unmatchedNew.add(kr);
+                }
+            }
+            unmatchedNew.sort(Comparator.comparingInt(this::firstDuesMonth).thenComparingInt(k -> k.noAnggota));
+            for (KontrolMemberRow kr : unmatchedNew) {
+                int assignedNo = kr.noAnggota;
+                if (seen.contains(assignedNo) || assignedNo <= maxNoAnggota) {
+                    assignedNo = ++maxNoAnggota;
+                    while (seen.contains(assignedNo)) {
+                        assignedNo = ++maxNoAnggota;
+                    }
+                }
+                seen.add(assignedNo);
+                if (assignedNo > maxNoAnggota) maxNoAnggota = assignedNo;
+                int urut = ++maxNoUrut;
+                int jMonth = firstDuesMonth(kr);
+                usedKontrol.add(kr);
+                matchedKontrolByCanonicalNo.put(assignedNo, kr);
+                String[] contact = contactByMemberNo.getOrDefault(assignedNo, new String[]{"", ""});
+                raws.add(new RawMem(
+                        urut, assignedNo, kr.nama, contact[0], contact[1],
+                        0.0, kr.daukTotalRaw,
+                        0L, 100_000L, jMonth, 0L, kr.wajibTotal,
+                        0L, 0L, 0L,
+                        0L, 0L, 0L
+                ));
+                anomalies.add(new MigrationAnomaly(
+                        Severity.AUTO_FIXED, fileName, sheetName, 0,
+                        "NEW_MEMBER_FROM_KONTROL_ADDED",
+                        "Anggota baru TA " + fiscalYear + " '" + kr.nama + "' (bulan gabung " + jMonth + ") ditemukan di Kontrol tetapi belum ada di Nominatif Simpanan — ditambahkan sebagai No. Anggota #" + assignedNo + " (Simpanan Pokok Rp 100.000).",
+                        "Perbarui juga daftar Nominatif Simpanan Anggota pada arsip Excel."
                 ));
             }
 
@@ -686,7 +840,8 @@ public class PoiExcelWorkbookParser {
                 result.add(new MemberSnapshot(
                         rm.noUrut(), rm.noAnggota(), rm.nama(), rm.hp(), rm.alamat(),
                         openRounded[i], closeRounded[i],
-                        rm.pokok(), rm.wajibOpening(), rm.wajibClosing(),
+                        rm.pokokOpening(), rm.pokok(), rm.joinMonth(),
+                        rm.wajibOpening(), rm.wajibClosing(),
                         rm.swkOpening(), rm.swkYtd(), rm.swkClosing(),
                         rm.sukarelaOpening(), rm.sukarelaYtd(), rm.sukarelaClosing(),
                         rm.rawCrpjakOpening(), rm.rawCrpjakClosing()
@@ -698,12 +853,155 @@ public class PoiExcelWorkbookParser {
         }
     }
 
+    // ==================== NOMINATIF HUTANG PIHAK III (KOMPARADOR) ====================
+
+    private void parseKomparadorPihakTiga(
+            Path file,
+            int fiscalYear,
+            List<SupplementKomparadorTranche> tranchesOut,
+            List<MigrationAnomaly> anomalies
+    ) {
+        String fileName = file.getFileName().toString();
+        try (InputStream in = Files.newInputStream(file); Workbook wb = WorkbookFactory.create(in)) {
+            Sheet sheet = resolveSheet(wb, String.valueOf(fiscalYear), "TA " + fiscalYear, "TA" + fiscalYear);
+            if (sheet == null) {
+                anomalies.add(new MigrationAnomaly(
+                        Severity.EXCEL_FORMULA_DRIFT, fileName, String.valueOf(fiscalYear), 0,
+                        "MISSING_PIHAK_III_SHEET",
+                        "Sheet '" + fiscalYear + "' tidak ditemukan di " + fileName + ".",
+                        "Periksa nama sheet tahun buku pada file Nominatif hutang Pihak III."
+                ));
+                return;
+            }
+            String sheetName = sheet.getSheetName();
+            String fyShort = String.valueOf(fiscalYear).substring(2);
+            int section = 0;
+            int seq = 0;
+            String carryoverMarker = "tahun buku " + fiscalYear;
+            String newMarker = "pencairan tahun buku " + fiscalYear;
+            Set<String> seenCodes = new HashSet<>();
+
+            for (int r = 0; r <= sheet.getLastRowNum(); r++) {
+                Row row = sheet.getRow(r);
+                if (row == null || isColumnNumberHeaderRow(row)) continue;
+                String c0Text = getString(row, 0).trim();
+                String c0Lower = c0Text.toLowerCase(Locale.ROOT);
+
+                if (c0Lower.contains(newMarker)) {
+                    section = 2;
+                    continue;
+                }
+                if (c0Lower.contains(carryoverMarker) && section == 0) {
+                    section = 1;
+                    continue;
+                }
+                if (section == 0) continue;
+
+                if (c0Lower.contains("jumlah seluruhnya")) {
+                    if (section == 1) {
+                        section = 0;
+                    } else if (section == 2) {
+                        break;
+                    }
+                    continue;
+                }
+                if (c0Lower.contains("jumlah") || c0Lower.startsWith("daftar") || c0Lower.equals("no")) {
+                    continue;
+                }
+
+                Integer no = getInteger(row, 0);
+                String rawPemodal = getString(row, 1).trim();
+                long pokokAwal = Math.round(getDouble(row, 4));
+                if (no == null || rawPemodal.isBlank() || rawPemodal.matches("\\d+") || pokokAwal < 1_000_000L) {
+                    continue;
+                }
+
+                String canonicalLender = canonicalKomparadorLender(rawPemodal);
+                String jenis = canonicalLender.toLowerCase(Locale.ROOT).contains("koperasi") ? "KOPERASI" : "INDIVIDU";
+                String tglMulai = getDateString(row, 2);
+                if (tglMulai == null || tglMulai.isBlank()) {
+                    tglMulai = (section == 1) ? (fiscalYear - 1) + "-01-01" : fiscalYear + "-01-01";
+                }
+                long sisaPokokAwal = Math.round(getDoubleOrFallback(row, 6, pokokAwal));
+                long sisaBungaAwal = Math.round(getDouble(row, 7));
+
+                int tenor;
+                int angsKeAwal;
+                if (section == 1) {
+                    tenor = (int) Math.round(getDouble(row, 5));
+                    int sisaBln = (int) Math.round(getDouble(row, 8));
+                    if (tenor <= 0) tenor = Math.max(1, sisaBln);
+                    angsKeAwal = Math.max(0, tenor - sisaBln);
+                } else {
+                    tenor = parseTenor(getString(row, 3));
+                    if (tenor <= 0) tenor = (int) Math.round(getDouble(row, 8));
+                    if (tenor <= 0) tenor = 20;
+                    angsKeAwal = 0;
+                    sisaPokokAwal = pokokAwal;
+                }
+
+                long cicilanPokok = 0L;
+                long bungaBulanan = 0L;
+                for (int m = 0; m < 12; m++) {
+                    long mp = Math.round(getDouble(row, 16 + m * 2));
+                    long mb = Math.round(getDouble(row, 17 + m * 2));
+                    if (cicilanPokok == 0L && mp > 0L) cicilanPokok = mp;
+                    if (bungaBulanan == 0L && mb > 0L) bungaBulanan = mb;
+                    if (cicilanPokok > 0L && bungaBulanan > 0L) break;
+                }
+                if (cicilanPokok == 0L && tenor > 0) {
+                    cicilanPokok = Math.round((double) pokokAwal / tenor);
+                }
+                if (bungaBulanan == 0L) {
+                    int denom = (section == 1) ? Math.max(1, (int) Math.round(getDouble(row, 8))) : Math.max(1, tenor);
+                    bungaBulanan = Math.round((double) sisaBungaAwal / denom);
+                }
+                if (section == 1 && cicilanPokok > 0) {
+                    int computedSisaBln = (int) Math.round((double) sisaPokokAwal / cicilanPokok);
+                    if (computedSisaBln > 0 && computedSisaBln <= tenor) {
+                        angsKeAwal = Math.max(0, tenor - computedSisaBln);
+                    }
+                }
+
+                seq++;
+                String prefix = (section == 1) ? "KMP-CO-" : ("KMP-" + fyShort + "-");
+                String kode = String.format("%s%02d", prefix, seq);
+                while (!seenCodes.add(kode)) {
+                    kode = String.format("%s%02d", prefix, ++seq);
+                }
+                String status = (section == 1 && sisaPokokAwal <= 0L) ? "LUNAS" : "AKTIF";
+                tranchesOut.add(new SupplementKomparadorTranche(
+                        canonicalLender, jenis, kode, pokokAwal, tenor,
+                        cicilanPokok, bungaBulanan, angsKeAwal, sisaPokokAwal, tglMulai, status
+                ));
+            }
+            if (!tranchesOut.isEmpty()) {
+                long coSum = tranchesOut.stream()
+                        .filter(t -> t.kodeTranche().startsWith("KMP-CO-"))
+                        .mapToLong(SupplementKomparadorTranche::sisaPokokAwal).sum();
+                long nwSum = tranchesOut.stream()
+                        .filter(t -> !t.kodeTranche().startsWith("KMP-CO-"))
+                        .mapToLong(SupplementKomparadorTranche::pokokAwal).sum();
+                anomalies.add(new MigrationAnomaly(
+                        Severity.AUTO_FIXED, fileName, sheetName, 0,
+                        "PIHAK_III_PARSED",
+                        tranchesOut.size() + " tranche Komparador Pihak III berhasil dibaca (Carryover Sisa Awal: "
+                                + formatRp(coSum) + ", Pencairan Baru " + fiscalYear + ": " + formatRp(nwSum) + ").",
+                        "Sub-total pindahan Excel dilewati; seluruh angka dihitung dari baris individual."
+                ));
+            }
+        } catch (IOException e) {
+            throw new DomainException("Gagal membaca " + fileName + ": " + e.getMessage());
+        }
+    }
+
     // ==================== NOMINATIF UTANG (V2) ====================
 
     private void parseUtangBundle(
             Path file,
             int fiscalYear,
-            Set<Integer> knownMembers,
+            Map<Integer, MemberSnapshot> memberByNo,
+            List<MemberSnapshot> allMembers,
             List<LoanWithMonthlyPayments> carryoverOut,
             List<LoanWithMonthlyPayments> newYearOut,
             List<MigrationAnomaly> anomalies
@@ -787,15 +1085,28 @@ public class PoiExcelWorkbookParser {
                 Integer noAgt = getInteger(row, 1);
                 String nama = getString(row, 2).trim();
                 long pokokAwal = Math.round(getDouble(row, 4));
-                if (noAgt == null || nama.isBlank() || nama.matches("\\d+") || pokokAwal < 10_000L) continue;
+                if (isColumnNumberHeaderRow(row) || noAgt == null || nama.isBlank() || nama.matches("\\d+") || pokokAwal < 10_000L) continue;
 
-                if (!knownMembers.contains(noAgt)) {
-                    anomalies.add(new MigrationAnomaly(
-                            Severity.BLOCKING_ERROR, fileName, sheetName, r + 1,
-                            "UNKNOWN_LOAN_BORROWER",
-                            "Peminjam No. Anggota " + noAgt + " (" + nama + ") tidak ditemukan di Nominatif Simpanan Anggota.",
-                            "Pastikan No. Anggota peminjam terdaftar di Nominatif Simpanan TA " + fiscalYear + "."
-                    ));
+                MemberSnapshot matchedMember = memberByNo.get(noAgt);
+                String normBorrower = normalizeName(nama);
+                if (matchedMember == null || fuzzyNameScore(normBorrower, normalizeName(matchedMember.nama())) < 0.45) {
+                    MemberSnapshot resolved = findBestFuzzyMember(normBorrower, allMembers);
+                    if (resolved != null) {
+                        anomalies.add(new MigrationAnomaly(
+                                Severity.AUTO_FIXED, fileName, sheetName, r + 1,
+                                "LOAN_BORROWER_NO_RESOLVED",
+                                "No. Anggota peminjam " + noAgt + " ('" + nama + "') dikoreksi otomatis menjadi #" + resolved.noAnggota() + " (" + resolved.nama() + ").",
+                                "Perbaiki juga No. Anggota pada file Nominatif Utang Anggota jika diperlukan."
+                        ));
+                        noAgt = resolved.noAnggota();
+                    } else if (matchedMember == null) {
+                        anomalies.add(new MigrationAnomaly(
+                                Severity.BLOCKING_ERROR, fileName, sheetName, r + 1,
+                                "UNKNOWN_LOAN_BORROWER",
+                                "Peminjam No. Anggota " + noAgt + " (" + nama + ") tidak ditemukan di Nominatif Simpanan Anggota.",
+                                "Pastikan No. Anggota peminjam terdaftar di Nominatif Simpanan TA " + fiscalYear + "."
+                        ));
+                    }
                 }
 
                 String pkMarker = getString(row, 3).trim();
@@ -891,7 +1202,7 @@ public class PoiExcelWorkbookParser {
 
             for (int r = 0; r <= sheet.getLastRowNum(); r++) {
                 Row row = sheet.getRow(r);
-                if (row == null) continue;
+                if (row == null || isColumnNumberHeaderRow(row)) continue;
 
                 // Detect month block header date in C0
                 Cell c0 = row.getCell(0);
@@ -976,19 +1287,34 @@ public class PoiExcelWorkbookParser {
                             currentBorrower = uraian;
                         }
                     } else {
-                        if (uraianLower.contains("pembayaran pokok pinjaman")) {
+                        Matcher exitM = EXIT_HEADER_PATTERN.matcher(uraian);
+                        if (exitM.matches()) {
+                            String nm = exitM.group(1).trim();
+                            currentSection = nm.isBlank() ? "MEMBER_EXIT" : "MEMBER_EXIT:" + nm;
+                        } else if (uraianLower.contains("keluar anggota")) {
+                            currentSection = "MEMBER_EXIT";
+                        } else if (uraianLower.contains("pembayaran pokok pinjaman")) {
                             currentSection = "KOMPARADOR_POKOK";
                         } else if (uraianLower.contains("pembayaran bunga pinjaman")) {
                             currentSection = "KOMPARADOR_BUNGA";
                         } else if (uraianLower.contains("pinjaman untuk anggota") || uraianLower.contains("pinjaman anggota")) {
                             currentSection = "LOAN_DISBURSEMENT";
-                        } else if (uraianLower.contains("keluar anggota")) {
-                            currentSection = "MEMBER_EXIT";
                         } else if (uraianLower.contains("dikeluarkan uang kas untuk")) {
                             currentSection = "KOMPARADOR_GROUP";
+                        } else if (!c0Text.isBlank() && currentSection.startsWith("MEMBER_EXIT")) {
+                            currentSection = "";
                         }
                     }
                     continue;
+                }
+
+                // Reset MEMBER_EXIT section when a new numbered item starts (e.g. R466 Samsat + Fotocopy)
+                if (!isMasuk && !c0Text.isBlank() && currentSection.startsWith("MEMBER_EXIT")
+                        && !EXIT_HEADER_PATTERN.matcher(uraian).matches()
+                        && !uraianLower.contains("simpanan") && !uraianLower.equals("swk")
+                        && !uraianLower.equals("shu") && !uraianLower.contains("asuransi")
+                        && !uraianLower.contains("apjak")) {
+                    currentSection = "";
                 }
 
                 // Data row: authoritative month comes from rowDate (col C), fallback to header month
@@ -1068,38 +1394,81 @@ public class PoiExcelWorkbookParser {
 
     private void attachLoanDeductionsFromTabelaris(
             List<LoanWithMonthlyPayments> newYearLoans,
-            List<TabelarisMonthBlock> masukMonths
+            List<TabelarisMonthBlock> masukMonths,
+            List<MigrationAnomaly> anomalies
     ) {
-        Map<String, long[]> dedByNameMonth = new HashMap<>(); // [0]=swk, [1]=adm, [2]=crppu, [3]=sukarela
+        record DedGroup(int month, String normBorrower, String rawBorrower, long[] amounts) {}
+        Map<String, DedGroup> dedByKey = new LinkedHashMap<>(); // [0]=swk, [1]=adm, [2]=crppu, [3]=sukarela
         for (TabelarisMonthBlock block : masukMonths) {
             for (TabelarisExcelLine line : block.lines()) {
                 if (!line.sectionHint().startsWith("LOAN_DEDUCTION:")) continue;
                 String borrower = line.sectionHint().substring("LOAN_DEDUCTION:".length()).trim();
-                String key = normalizeName(borrower) + ":" + block.month();
-                long[] d = dedByNameMonth.computeIfAbsent(key, k -> new long[4]);
-                d[0] += line.accountAmounts().getOrDefault("3103", 0L);
-                d[1] += line.accountAmounts().getOrDefault("4102", 0L);
-                d[2] += line.accountAmounts().getOrDefault("2202", 0L);
-                d[3] += line.accountAmounts().getOrDefault("2101", 0L);
+                String normB = normalizeName(borrower);
+                String key = normB + ":" + block.month();
+                DedGroup g = dedByKey.computeIfAbsent(key, k -> new DedGroup(block.month(), normB, borrower, new long[4]));
+                g.amounts()[0] += line.accountAmounts().getOrDefault("3103", 0L);
+                g.amounts()[1] += line.accountAmounts().getOrDefault("4102", 0L);
+                g.amounts()[2] += line.accountAmounts().getOrDefault("2202", 0L);
+                g.amounts()[3] += line.accountAmounts().getOrDefault("2101", 0L);
             }
         }
 
+        Set<Integer> matchedLoanIdx = new HashSet<>();
         for (int i = 0; i < newYearLoans.size(); i++) {
             LoanWithMonthlyPayments l = newYearLoans.get(i);
             LocalDate tgl = parseDateSafe(l.loan().tglRealisasi());
             if (tgl == null) continue;
             String key = normalizeName(l.loan().nama()) + ":" + tgl.getMonthValue();
-            long[] d = dedByNameMonth.remove(key);
-            if (d == null) continue;
-            long pokok = Math.max(1L, l.loan().pokokAwal());
-            double admPct = pct(d[1], pokok);
-            double swkPct = pct(d[0], pokok);
-            double crppuPct = pct(d[2], pokok);
-            newYearLoans.set(i, new LoanWithMonthlyPayments(
-                    l.loan(), l.monthlyPokok(), l.monthlyBunga(), l.monthlyAtb(),
-                    d[1], admPct, d[0], swkPct, d[2], crppuPct, d[3], l.pkMarker()
-            ));
+            DedGroup g = dedByKey.remove(key);
+            if (g == null) continue;
+            applyLoanDeduction(newYearLoans, i, g.amounts());
+            matchedLoanIdx.add(i);
         }
+
+        List<String> remainingKeys = new ArrayList<>(dedByKey.keySet());
+        for (String key : remainingKeys) {
+            DedGroup g = dedByKey.get(key);
+            int bestIdx = -1;
+            double bestScore = 0.0;
+            for (int i = 0; i < newYearLoans.size(); i++) {
+                if (matchedLoanIdx.contains(i)) continue;
+                LoanWithMonthlyPayments l = newYearLoans.get(i);
+                LocalDate tgl = parseDateSafe(l.loan().tglRealisasi());
+                if (tgl == null || tgl.getMonthValue() != g.month()) continue;
+                double score = fuzzyNameScore(g.normBorrower(), normalizeName(l.loan().nama()));
+                if (score > bestScore && score >= 0.55) {
+                    bestScore = score;
+                    bestIdx = i;
+                }
+            }
+            if (bestIdx >= 0) {
+                applyLoanDeduction(newYearLoans, bestIdx, g.amounts());
+                matchedLoanIdx.add(bestIdx);
+                dedByKey.remove(key);
+                anomalies.add(new MigrationAnomaly(
+                        Severity.AUTO_FIXED, "Tabelaris Kas Masuk.xlsx", "-", 0,
+                        "LOAN_DEDUCTION_FUZZY_MATCHED",
+                        "Potongan pinjaman bulan " + g.month() + " a/n '" + g.rawBorrower() + "' dicocokkan otomatis ke pinjaman '" + newYearLoans.get(bestIdx).loan().nama() + "'.",
+                        "Tidak perlu tindakan — total SWK/ADM/CRPPU cocok persis."
+                ));
+            } else {
+                anomalies.add(new MigrationAnomaly(
+                        Severity.EXCEL_FORMULA_DRIFT, "Tabelaris Kas Masuk.xlsx", "-", 0,
+                        "UNMATCHED_LOAN_DEDUCTION",
+                        "Potongan pinjaman bulan " + g.month() + " a/n '" + g.rawBorrower() + "' (SWK=" + formatRp(g.amounts()[0]) + ", ADM=" + formatRp(g.amounts()[1]) + ", CRPPU=" + formatRp(g.amounts()[2]) + ") belum cocok dengan baris pencairan di Nominatif Utang.",
+                        "Periksa tanggal/nama pencairan pinjaman pada Tabelaris Kas Masuk & Nominatif Utang."
+                ));
+            }
+        }
+    }
+
+    private void applyLoanDeduction(List<LoanWithMonthlyPayments> loans, int idx, long[] d) {
+        LoanWithMonthlyPayments l = loans.get(idx);
+        long pokok = Math.max(1L, l.loan().pokokAwal());
+        loans.set(idx, new LoanWithMonthlyPayments(
+                l.loan(), l.monthlyPokok(), l.monthlyBunga(), l.monthlyAtb(),
+                d[1], pct(d[1], pokok), d[0], pct(d[0], pokok), d[2], pct(d[2], pokok), d[3], l.pkMarker()
+        ));
     }
 
     private void attachMissingLoanDeductionsFromDaftarPinjam(
@@ -1488,6 +1857,127 @@ public class PoiExcelWorkbookParser {
         } catch (IOException ignored) {
             return null;
         }
+    }
+
+    private Path findPihakTigaWorkbook(Path dir) {
+        try (Stream<Path> s = Files.list(dir)) {
+            return s.filter(Files::isRegularFile)
+                    .filter(p -> {
+                        String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
+                        return n.endsWith(".xlsx") && !n.startsWith("~$")
+                                && ((n.contains("pihak") && n.contains("iii")) || n.contains("komparador"));
+                    })
+                    .findFirst()
+                    .orElse(null);
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    private boolean isColumnNumberHeaderRow(Row row) {
+        Integer c0 = getInteger(row, 0);
+        Integer c1 = getInteger(row, 1);
+        Integer c2 = getInteger(row, 2);
+        Integer c3 = getInteger(row, 3);
+        if (c0 != null && c0 == 1 && c1 != null && c1 == 2 && c2 != null && c2 == 3) {
+            if (c3 != null && c3 == 4) return true;
+            Integer c4 = getInteger(row, 4);
+            if (c4 != null && c4 == 5) return true;
+        }
+        return false;
+    }
+
+    public static String canonicalKomparadorLender(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String s = raw.trim().replaceAll("\\s+", " ");
+        s = s.replaceAll("\\(.*?\\)", "").replaceAll("\\b\\d+$", "").trim();
+        String lower = s.toLowerCase(Locale.ROOT).replace(".", " ").replace(",", " ").replaceAll("\\s+", " ").trim();
+        if (lower.contains("wijaya") && lower.contains("d")) return "Komang Wijaya Dirgayusa";
+        if (lower.contains("bhineka") || lower.contains("bhinneka")) return "Koperasi Bhinneka Warga";
+        if (lower.contains("indrakila")) return "I Dewa Gede B Indrakila";
+        if (lower.contains("mertayasa")) return "Wayan Mertayasa";
+        if (lower.contains("sudiasih")) return "Sayu Made Sudiasih";
+        if (lower.contains("sarwada")) return "I Gede Sarwada";
+        if (lower.contains("tantra")) return "I Made Tantra";
+        if (lower.contains("sri") && (lower.contains("l") || lower.contains("laksmi"))) return "Dewa Ayu Srilaksmi";
+        if (lower.contains("sumadiartha")) return "Ketut Sumadiartha";
+        if (lower.contains("sutama")) return "Dr. I Nyoman Sutama";
+        if (lower.contains("budiana")) return "Dewa Nyoman Budiana";
+        if (lower.contains("rani") && lower.contains("padani")) return "Rani Padani";
+        if (lower.contains("puspadi")) return "Ni Wayan Alit Puspadi";
+        if (lower.contains("darmayasa")) return "I Wayan Darmayasa";
+        if (lower.contains("dak antara") || lower.contains("dek antara")) return "I Ketut Dak Antara";
+        if (lower.contains("suadnyana")) return "Sang Nyoman Suadnyana";
+        if (lower.contains("dewa ayu sinta")) return "Dewa Ayu Sinta";
+        if (lower.contains("dewa") && lower.contains("rai")) return "Dewa Made Rai";
+        return s;
+    }
+
+    public static double fuzzyNameScore(String a, String b) {
+        if (a == null || b == null || a.isBlank() || b.isBlank()) return 0.0;
+        String na = a.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", " ").trim();
+        String nb = b.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", " ").trim();
+        if (na.equals(nb)) return 1.0;
+        if (na.replace(" ", "").equals(nb.replace(" ", ""))) return 0.98;
+        if (na.contains(nb) || nb.contains(na)) {
+            int min = Math.min(na.length(), nb.length());
+            int max = Math.max(na.length(), nb.length());
+            if (min >= 6) return Math.max(0.80, (double) min / max);
+        }
+        Set<String> ta = new HashSet<>(Arrays.asList(na.split("\\s+")));
+        Set<String> tb = new HashSet<>(Arrays.asList(nb.split("\\s+")));
+        int hits = 0;
+        for (String x : ta) {
+            if (x.length() <= 1) continue;
+            boolean matched = tb.contains(x);
+            if (!matched) {
+                for (String y : tb) {
+                    if (y.length() <= 1) continue;
+                    if (levenshtein(x, y) <= Math.max(1, Math.min(x.length(), y.length()) / 4)) {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if (matched) hits++;
+        }
+        int denom = Math.max(
+                (int) ta.stream().filter(t -> t.length() > 1).count(),
+                (int) tb.stream().filter(t -> t.length() > 1).count()
+        );
+        double tokenScore = denom == 0 ? 0.0 : (double) hits / denom;
+        int dist = levenshtein(na.replace(" ", ""), nb.replace(" ", ""));
+        int maxLen = Math.max(na.replace(" ", "").length(), nb.replace(" ", "").length());
+        double charScore = maxLen == 0 ? 0.0 : 1.0 - ((double) dist / maxLen);
+        return Math.max(tokenScore, charScore);
+    }
+
+    private MemberSnapshot findBestFuzzyMember(String normName, List<MemberSnapshot> members) {
+        MemberSnapshot best = null;
+        double bestScore = 0.0;
+        for (MemberSnapshot m : members) {
+            double score = fuzzyNameScore(normName, normalizeName(m.nama()));
+            if (score > bestScore) {
+                bestScore = score;
+                best = m;
+            }
+        }
+        return bestScore >= 0.72 ? best : null;
+    }
+
+    private static int levenshtein(String s1, String s2) {
+        int[] prev = new int[s2.length() + 1];
+        for (int j = 0; j <= s2.length(); j++) prev[j] = j;
+        for (int i = 1; i <= s1.length(); i++) {
+            int[] curr = new int[s2.length() + 1];
+            curr[0] = i;
+            for (int j = 1; j <= s2.length(); j++) {
+                int cost = s1.charAt(i - 1) == s2.charAt(j - 1) ? 0 : 1;
+                curr[j] = Math.min(Math.min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            prev = curr;
+        }
+        return prev[s2.length()];
     }
 
     private Sheet resolveSheet(Workbook wb, String... candidates) {

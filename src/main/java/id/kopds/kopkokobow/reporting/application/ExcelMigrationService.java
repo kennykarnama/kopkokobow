@@ -45,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -52,7 +53,11 @@ import java.util.regex.Pattern;
 @Service
 public class ExcelMigrationService {
 
-    private static final Pattern TRANCHE_PATTERN = Pattern.compile("^(.*?)\\((\\d+)\\s*[xX]\\)(.*)$");
+    private static final Pattern TRANCHE_PATTERN = Pattern.compile("^(.*?)\\((\\d+)\\s*[xX](?:\\s*lunas)?\\)(.*)$", Pattern.CASE_INSENSITIVE);
+    public static final Set<String> SUBLEDGER_OPENING_ACCOUNTS = Set.of("1201", "3101", "3102", "3103", "2101", "2201", "2102");
+    public static final List<String> EDITABLE_OPENING_ACCOUNTS = List.of(
+            "1101", "1102", "2202", "2103", "2301", "2302", "2303", "2304", "2305", "2306", "3201"
+    );
 
     private final PoiExcelWorkbookParser parser;
     private final JdbcClient jdbc;
@@ -348,19 +353,26 @@ public class ExcelMigrationService {
 
         // 1. Insert Members & Opening Savings (as of 31 Des <FY-1>)
         for (MemberSnapshot m : bundle.members()) {
-            long mid = insertMember(m, openingDate);
+            boolean isNew = m.isNewInFiscalYear();
+            String joinDate = isNew ? LocalDate.of(fy, m.joinMonth(), 1).toString() : openingDate;
+            long mid = insertMember(m, joinDate);
             memberIdByNo.put(m.noAnggota(), mid);
             memberIdByNormName.putIfAbsent(PoiExcelWorkbookParser.normalizeName(m.nama()), mid);
+            long openPokok = isNew ? 0L : m.pokokOpening();
+            long openWajib = isNew ? 0L : m.wajibOpening();
+            long openSwk = isNew ? 0L : m.swkOpening();
+            long openSkr = isNew ? 0L : (m.sukarelaOpening() + m.sukarelaYtd());
+            long openCrp = isNew ? 0L : m.crpjakOpening();
             jdbc.sql("""
                     INSERT INTO member_savings (member_id, simpanan_pokok, simpanan_wajib, swk, simpanan_sukarela, crpjak_dauk, updated_at)
                     VALUES (:mid, :pokok, :wajib, :swk, :sukarela, :crpjak, :now)
                     """)
                     .param("mid", mid)
-                    .param("pokok", m.pokok())
-                    .param("wajib", m.wajibOpening())
-                    .param("swk", m.swkOpening())
-                    .param("sukarela", m.sukarelaOpening())
-                    .param("crpjak", m.crpjakOpening())
+                    .param("pokok", openPokok)
+                    .param("wajib", openWajib)
+                    .param("swk", openSwk)
+                    .param("sukarela", openSkr)
+                    .param("crpjak", openCrp)
                     .param("now", now)
                     .update();
             counts.memberCount++;
@@ -386,11 +398,12 @@ public class ExcelMigrationService {
         for (SupplementKomparadorTranche t : bundle.komparadorTranches()) {
             LocalDate start = parseDateSafe(t.tglMulai());
             boolean isOpening = (start == null || start.isBefore(fyStart));
+            String canon = PoiExcelWorkbookParser.canonicalKomparadorLender(t.lenderName());
             if (isOpening) {
-                long lenderId = ensureKomparadorLender(t.lenderName(), t.jenis(), lenderIdByNorm);
+                long lenderId = ensureKomparadorLender(canon, t.jenis(), lenderIdByNorm);
                 long tid = insertKomparadorTranche(lenderId, t, t.angsuranKeAwal(), t.sisaPokokAwal(), t.status());
                 liveTranches.add(new LiveTrancheState(
-                        tid, t.kodeTranche(), t.lenderName(), PoiExcelWorkbookParser.normalizeName(t.lenderName()),
+                        tid, t.kodeTranche(), canon, PoiExcelWorkbookParser.normalizeName(canon),
                         t.cicilanPokokBulanan(), t.bungaBulanan(), t.tenorBulan(),
                         new int[]{t.angsuranKeAwal()}, new long[]{t.sisaPokokAwal()}, new String[]{t.status()}
                 ));
@@ -428,12 +441,38 @@ public class ExcelMigrationService {
                 reportingService.saveNoKasOverride(fy, month, false, keluarBlock.noKas());
             }
 
+            // 5a0. Replay New-Member Simpanan Pokok in join month
+            long replayedPokokForMonth = 0L;
+            for (MemberSnapshot newMem : bundle.members()) {
+                if (newMem.joinMonth() != month || newMem.pokok() <= 0L) continue;
+                Long mid = memberIdByNo.get(newMem.noAnggota());
+                if (mid == null) continue;
+                String vNo = nextVoucher(fy, month, "BKM-PKK", ++voucherSeq[0]);
+                accountingService.postJournal(JournalEntry.create(
+                        vNo, monthEnd, fy, "SAVINGS_DEPOSIT",
+                        "Simpanan pokok anggota baru #" + newMem.noAnggota() + " — " + newMem.nama(),
+                        "MEMBER_JOIN", String.valueOf(newMem.noAnggota()), actor,
+                        List.of(
+                                JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(newMem.pokok()), mid, "Simpanan Pokok"),
+                                JournalLine.credit(AccountCode.SIMPANAN_POKOK.code(), Money.of(newMem.pokok()), mid, newMem.nama())
+                        )
+                ));
+                counts.journalCount++;
+                jdbc.sql("UPDATE member_savings SET simpanan_pokok = simpanan_pokok + :p, updated_at = :now WHERE member_id = :mid")
+                        .param("p", newMem.pokok()).param("now", now).param("mid", mid).update();
+                replayedPokokForMonth += newMem.pokok();
+            }
+
             // 5a. Replay Dues (Kontrol)
+            long replayedWajib = 0L;
+            long replayedDauk = 0L;
             for (ImportedDuesEntry d : bundle.duesEntries()) {
                 if (d.month() != month) continue;
                 Long mid = memberIdByNo.get(d.noAnggota());
                 if (mid == null || (d.wajibAmount() <= 0 && d.daukAmount() <= 0)) continue;
                 long total = d.wajibAmount() + d.daukAmount();
+                replayedWajib += d.wajibAmount();
+                replayedDauk += d.daukAmount();
                 List<JournalLine> lines = new ArrayList<>();
                 lines.add(JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(total), mid, "Iuran Wajib/APJAK Bln " + month));
                 if (d.wajibAmount() > 0) {
@@ -473,6 +512,38 @@ public class ExcelMigrationService {
                         .param("mid", mid)
                         .update();
                 counts.duesCount++;
+            }
+
+            // 5a2. Reconcile any Kontrol vs Tabelaris Kas Masuk residual using Tabelaris as ground truth
+            if (masukBlock != null) {
+                long kmWajib = 0L, kmApjak = 0L;
+                for (TabelarisExcelLine line : masukBlock.lines()) {
+                    kmWajib += line.accountAmounts().getOrDefault("3102", 0L);
+                    kmApjak += line.accountAmounts().getOrDefault("2201", 0L);
+                }
+                long diffW = kmWajib - replayedWajib;
+                long diffD = kmApjak - replayedDauk;
+                if (diffW > 0L || diffD > 0L) {
+                    long adjTot = Math.max(0L, diffW) + Math.max(0L, diffD);
+                    List<JournalLine> adjLines = new ArrayList<>();
+                    adjLines.add(JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(adjTot), null,
+                            "Penyesuaian selisih Kontrol vs Tabelaris Kas Masuk Bln " + month));
+                    if (diffW > 0L) {
+                        adjLines.add(JournalLine.credit(AccountCode.SIMPANAN_WAJIB.code(), Money.of(diffW), null,
+                                "Selisih Simpanan Wajib Kontrol vs Tabelaris Bln " + month));
+                    }
+                    if (diffD > 0L) {
+                        adjLines.add(JournalLine.credit(AccountCode.CADANGAN_CRPJAK_DAUK.code(), Money.of(diffD), null,
+                                "Selisih APJAK/DAUK Kontrol vs Tabelaris Bln " + month));
+                    }
+                    String adjVNo = nextVoucher(fy, month, "BKM-IUR-ADJ", ++voucherSeq[0]);
+                    accountingService.postJournal(JournalEntry.create(
+                            adjVNo, monthEnd, fy, "LOKET_COLLECTION",
+                            "Penyesuaian selisih Kontrol vs Tabelaris Kas Masuk (ground truth) Bln " + month + " — perlu alokasi ke anggota",
+                            "DUES_DRIFT_ADJ", fy + "-" + month, actor, adjLines
+                    ));
+                    counts.journalCount++;
+                }
             }
 
             // 5b. Replay New Loans Disbursed in Month m
@@ -616,28 +687,43 @@ public class ExcelMigrationService {
                     // Komparador capital receipt (Cr 2102)
                     if (line.accountAmounts().containsKey("2102")) {
                         long amt = line.accountAmounts().get("2102");
-                        String normLender = PoiExcelWorkbookParser.normalizeName(line.uraian());
+                        String canonReceipt = PoiExcelWorkbookParser.canonicalKomparadorLender(line.uraian());
+                        String normLender = PoiExcelWorkbookParser.normalizeName(canonReceipt);
+                        final int recMonth = month;
                         SupplementKomparadorTranche matchedSpec = futureNewTranches.stream()
-                                .filter(t -> PoiExcelWorkbookParser.normalizeName(t.lenderName()).equals(normLender) && t.pokokAwal() == amt)
-                                .findFirst().orElse(null);
+                                .filter(t -> PoiExcelWorkbookParser.normalizeName(PoiExcelWorkbookParser.canonicalKomparadorLender(t.lenderName())).equals(normLender)
+                                        && t.pokokAwal() == amt)
+                                .findFirst()
+                                .orElseGet(() -> futureNewTranches.stream()
+                                        .filter(t -> t.pokokAwal() == amt)
+                                        .filter(t -> {
+                                            LocalDate td = parseDateSafe(t.tglMulai());
+                                            return td != null && Math.abs(td.getMonthValue() - recMonth) <= 1;
+                                        })
+                                        .findFirst()
+                                        .orElse(null));
                         if (matchedSpec != null) futureNewTranches.remove(matchedSpec);
 
                         String kodeTranche;
-                        String jenis = line.uraian().toLowerCase(Locale.ROOT).contains("koperasi") ? "KOPERASI" : "INDIVIDU";
+                        String lenderDisplay = matchedSpec != null
+                                ? PoiExcelWorkbookParser.canonicalKomparadorLender(matchedSpec.lenderName())
+                                : canonReceipt;
+                        String normDisplay = PoiExcelWorkbookParser.normalizeName(lenderDisplay);
+                        String jenis = lenderDisplay.toLowerCase(Locale.ROOT).contains("koperasi") ? "KOPERASI" : "INDIVIDU";
                         if (matchedSpec != null) {
                             kodeTranche = matchedSpec.kodeTranche();
                             jenis = matchedSpec.jenis();
                         } else {
-                            kodeTranche = normLender.replaceAll("[^A-Z0-9]+", "_") + "_" + fy + "M" + month + "_" + (amt / 1000) + "K";
+                            kodeTranche = normDisplay.replaceAll("[^A-Z0-9]+", "_") + "_" + fy + "M" + month + "_" + (amt / 1000) + "K";
                         }
-                        long lenderId = ensureKomparadorLender(line.uraian(), jenis, lenderIdByNorm);
+                        long lenderId = ensureKomparadorLender(lenderDisplay, jenis, lenderIdByNorm);
                         int tenor = matchedSpec != null ? matchedSpec.tenorBulan() : 0;
                         long cicilan = matchedSpec != null ? matchedSpec.cicilanPokokBulanan() : 0L;
                         long bunga = matchedSpec != null ? matchedSpec.bungaBulanan() : 0L;
                         long tid = insertKomparadorTrancheRaw(lenderId, kodeTranche, amt, tenor, cicilan, bunga, 0, amt,
                                 line.date() != null ? line.date().toString() : monthEnd.toString(), "AKTIF");
                         liveTranches.add(new LiveTrancheState(
-                                tid, kodeTranche, line.uraian(), normLender,
+                                tid, kodeTranche, lenderDisplay, normDisplay,
                                 cicilan, bunga, tenor, new int[]{0}, new long[]{amt}, new String[]{"AKTIF"}
                         ));
                         counts.komparadorTrancheCount++;
@@ -645,10 +731,10 @@ public class ExcelMigrationService {
                         String vNo = nextVoucher(fy, month, "BKM-KMP", ++voucherSeq[0]);
                         accountingService.postJournal(JournalEntry.create(
                                 vNo, line.date() != null ? line.date() : monthEnd, fy, "KOMPARADOR_RECEIPT",
-                                "Diterima modal dari Komparador — " + line.uraian(),
+                                "Diterima modal dari Komparador — " + lenderDisplay,
                                 "KOMPARADOR", kodeTranche, actor,
                                 List.of(
-                                        JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(amt), null, line.uraian()),
+                                        JournalLine.debit(AccountCode.KAS_TUNAI.code(), Money.of(amt), null, lenderDisplay),
                                         JournalLine.credit(AccountCode.HUTANG_KOMPARADOR.code(), Money.of(amt), null, kodeTranche)
                                 )
                         ));
@@ -718,38 +804,63 @@ public class ExcelMigrationService {
                         kompBungaByKey.remove(key);
 
                         Matcher tm = TRANCHE_PATTERN.matcher(line.uraian());
-                        String lenderName = line.uraian();
-                        int parsedAngsKe = 1;
+                        String lenderRaw = line.uraian();
+                        Integer parsedAngsKe = null;
                         boolean isLunas = line.uraian().toLowerCase(Locale.ROOT).contains("lunas");
                         if (tm.matches()) {
-                            lenderName = tm.group(1).trim();
+                            lenderRaw = tm.group(1).trim();
                             parsedAngsKe = Integer.parseInt(tm.group(2));
                         }
-                        final int angsKe = parsedAngsKe;
-                        String normLender = PoiExcelWorkbookParser.normalizeName(lenderName);
+                        String canonLender = PoiExcelWorkbookParser.canonicalKomparadorLender(lenderRaw);
+                        String normLender = PoiExcelWorkbookParser.normalizeName(canonLender);
+                        final Integer fParsed = parsedAngsKe;
+                        final long fBb = bb;
 
-                        LiveTrancheState matched = liveTranches.stream()
-                                .filter(t -> t.normLender.equals(normLender)
-                                        && t.angsKe[0] + 1 == angsKe
-                                        && (t.cicilanPokok == 0 || t.cicilanPokok == bp))
-                                .findFirst()
-                                .orElseGet(() -> liveTranches.stream()
-                                        .filter(t -> t.normLender.equals(normLender)
-                                                && (t.cicilanPokok == 0 || t.cicilanPokok == bp)
-                                                && t.sisaPokok[0] >= bp)
-                                        .findFirst()
-                                        .orElse(null));
-
+                        LiveTrancheState matched = null;
+                        if (fParsed != null) {
+                            matched = liveTranches.stream()
+                                    .filter(t -> t.normLender.equals(normLender)
+                                            && t.angsKe[0] + 1 == fParsed
+                                            && (t.cicilanPokok == 0 || t.cicilanPokok == bp)
+                                            && (fBb == 0 || t.bungaBulanan == 0 || t.bungaBulanan == fBb)
+                                            && t.sisaPokok[0] >= bp)
+                                    .findFirst().orElse(null);
+                        }
                         if (matched == null) {
-                            String jenis = lenderName.toLowerCase(Locale.ROOT).contains("koperasi") ? "KOPERASI" : "INDIVIDU";
-                            long lenderId = ensureKomparadorLender(lenderName, jenis, lenderIdByNorm);
+                            matched = liveTranches.stream()
+                                    .filter(t -> t.normLender.equals(normLender)
+                                            && (t.cicilanPokok == 0 || t.cicilanPokok == bp)
+                                            && (fBb == 0 || t.bungaBulanan == 0 || t.bungaBulanan == fBb)
+                                            && t.sisaPokok[0] >= bp)
+                                    .findFirst().orElse(null);
+                        }
+                        if (matched == null) {
+                            matched = liveTranches.stream()
+                                    .filter(t -> t.normLender.equals(normLender)
+                                            && (t.cicilanPokok == 0 || t.cicilanPokok == bp)
+                                            && t.sisaPokok[0] >= bp)
+                                    .findFirst().orElse(null);
+                        }
+                        if (matched == null) {
+                            matched = liveTranches.stream()
+                                    .filter(t -> t.normLender.equals(normLender) && t.sisaPokok[0] >= bp)
+                                    .findFirst().orElse(null);
+                        }
+
+                        final int angsKe;
+                        if (matched == null) {
+                            angsKe = (fParsed != null) ? fParsed : 1;
+                            String jenis = canonLender.toLowerCase(Locale.ROOT).contains("koperasi") ? "KOPERASI" : "INDIVIDU";
+                            long lenderId = ensureKomparadorLender(canonLender, jenis, lenderIdByNorm);
                             String kode = normLender.replaceAll("[^A-Z0-9]+", "_") + "_" + (bp / 1000) + "K_" + (liveTranches.size() + 1);
                             long tid = insertKomparadorTrancheRaw(lenderId, kode, bp, angsKe, bp, bb, angsKe - 1, bp,
                                     (fy - 1) + "-01-01", "AKTIF");
-                            matched = new LiveTrancheState(tid, kode, lenderName, normLender, bp, bb, angsKe,
+                            matched = new LiveTrancheState(tid, kode, canonLender, normLender, bp, bb, angsKe,
                                     new int[]{angsKe - 1}, new long[]{bp}, new String[]{"AKTIF"});
                             liveTranches.add(matched);
                             counts.komparadorTrancheCount++;
+                        } else {
+                            angsKe = (fParsed != null && fParsed >= matched.angsKe[0]) ? fParsed : (matched.angsKe[0] + 1);
                         }
 
                         long totalOut = bp + bb;
@@ -814,7 +925,11 @@ public class ExcelMigrationService {
                     if (!line.accountAmounts().isEmpty()) {
                         long total = line.accountAmounts().values().stream().mapToLong(Long::longValue).sum();
                         String jType = classifyKeluarJournalType(line);
-                        Long maybeMid = resolveMemberFromText(line.uraian(), memberIdByNormName);
+                        String exitHintName = line.sectionHint().startsWith("MEMBER_EXIT:")
+                                ? line.sectionHint().substring("MEMBER_EXIT:".length()).trim() : "";
+                        Long maybeMid = !exitHintName.isBlank()
+                                ? resolveMemberFromText(exitHintName, memberIdByNormName)
+                                : resolveMemberFromText(line.uraian(), memberIdByNormName);
                         List<JournalLine> jLines = new ArrayList<>();
                         for (Map.Entry<String, Long> e : line.accountAmounts().entrySet()) {
                             jLines.add(JournalLine.debit(e.getKey(), Money.of(e.getValue()), maybeMid, line.uraian()));
@@ -826,6 +941,32 @@ public class ExcelMigrationService {
                                 line.uraian(), "TABELARIS_KELUAR", "M" + month + "-R" + line.rowNumber(), actor, jLines
                         ));
                         counts.journalCount++;
+
+                        if ("MEMBER_RESIGNATION".equals(jType) && maybeMid != null) {
+                            long dPok = line.accountAmounts().getOrDefault("3101", 0L);
+                            long dWaj = line.accountAmounts().getOrDefault("3102", 0L);
+                            long dSwk = line.accountAmounts().getOrDefault("3103", 0L);
+                            long dSkr = line.accountAmounts().getOrDefault("2101", 0L);
+                            long dCrp = line.accountAmounts().getOrDefault("2201", 0L);
+                            if (dPok > 0 || dWaj > 0 || dSwk > 0 || dSkr > 0 || dCrp > 0) {
+                                jdbc.sql("""
+                                        UPDATE member_savings
+                                        SET simpanan_pokok = simpanan_pokok - :pok,
+                                            simpanan_wajib = simpanan_wajib - :waj,
+                                            swk = swk - :swk,
+                                            simpanan_sukarela = simpanan_sukarela - :skr,
+                                            crpjak_dauk = crpjak_dauk - :crp,
+                                            updated_at = :now
+                                        WHERE member_id = :mid
+                                        """)
+                                        .param("pok", dPok).param("waj", dWaj).param("swk", dSwk)
+                                        .param("skr", dSkr).param("crp", dCrp)
+                                        .param("now", now).param("mid", maybeMid).update();
+                                LocalDate exitDate = line.date() != null ? line.date() : monthEnd;
+                                jdbc.sql("UPDATE members SET status = 'KELUAR', tgl_keluar = :tgl WHERE id = :mid")
+                                        .param("tgl", exitDate.toString()).param("mid", maybeMid).update();
+                            }
+                        }
                     }
                 }
 
@@ -1042,10 +1183,11 @@ public class ExcelMigrationService {
         if (bundle.mode() == MigrationMode.FULL_YTD_REPLAY) {
             piutang = bundle.carryoverLoans().stream().mapToLong(l -> l.loan().sisaPokokAwalTahun()).sum();
             for (MemberSnapshot m : bundle.members()) {
-                pokok += m.pokok();
+                if (m.isNewInFiscalYear()) continue;
+                pokok += m.pokokOpening();
                 wajib += m.wajibOpening();
                 swk += m.swkOpening();
-                sukarela += m.sukarelaOpening();
+                sukarela += m.sukarelaOpening() + m.sukarelaYtd();
                 crpjak += m.crpjakOpening();
             }
             for (SupplementKomparadorTranche t : bundle.komparadorTranches()) {
@@ -1074,6 +1216,19 @@ public class ExcelMigrationService {
         map.put(AccountCode.SIMPANAN_SUKARELA.code(), Money.of(sukarela));
         map.put(AccountCode.CADANGAN_CRPJAK_DAUK.code(), Money.of(crpjak));
         map.put(AccountCode.HUTANG_KOMPARADOR.code(), Money.of(komp));
+
+        // Provisional balancing mode: balance against 3201 Dana Cadangan when no Cutover Supplement was provided
+        if (!bundle.hasSupplementFile() && !bundle.komparadorTranches().isEmpty()) {
+            long aktiva = sumAccounts(map, "1101", "1102", "1201");
+            long liabEq = sumAccounts(map,
+                    "2101", "2102", "2103", "2201", "2202",
+                    "2301", "2302", "2303", "2304", "2305", "2306",
+                    "3101", "3102", "3103", "3201", "3301");
+            long balancing = aktiva - liabEq;
+            if (balancing != 0L) {
+                map.put(AccountCode.DANA_CADANGAN.code(), Money.of(balancing));
+            }
+        }
         return map;
     }
 
@@ -1102,11 +1257,19 @@ public class ExcelMigrationService {
         List<JournalLine> lines = new ArrayList<>();
         Set<String> debitAccounts = Set.of("1101", "1102", "1201");
         for (Map.Entry<String, Money> e : accounts.entrySet()) {
-            if (e.getValue() == null || !e.getValue().isPositive()) continue;
+            if (e.getValue() == null || e.getValue().isZero()) continue;
             if (debitAccounts.contains(e.getKey())) {
-                lines.add(JournalLine.debit(e.getKey(), e.getValue(), null, "Saldo Awal " + fy));
+                if (e.getValue().isPositive()) {
+                    lines.add(JournalLine.debit(e.getKey(), e.getValue(), null, "Saldo Awal " + fy));
+                } else {
+                    lines.add(JournalLine.credit(e.getKey(), e.getValue().abs(), null, "Saldo Awal " + fy));
+                }
             } else {
-                lines.add(JournalLine.credit(e.getKey(), e.getValue(), null, "Saldo Awal " + fy));
+                if (e.getValue().isPositive()) {
+                    lines.add(JournalLine.credit(e.getKey(), e.getValue(), null, "Saldo Awal " + fy));
+                } else {
+                    lines.add(JournalLine.debit(e.getKey(), e.getValue().abs(), null, "Penyeimbang Sementara Saldo Awal " + fy));
+                }
             }
         }
         accountingService.postJournal(JournalEntry.create(
@@ -1114,12 +1277,120 @@ public class ExcelMigrationService {
                 LocalDate.of(fy, 1, 1),
                 fy,
                 "OPENING_BALANCE",
-                "Saldo Awal TA " + fy + " (Migrasi Ground Truth Excel + Suplemen Cutover)",
+                "Saldo Awal TA " + fy + " (" + sourceLabel + ")",
                 "EXCEL_MIGRATION_V2",
                 sourceLabel,
                 actor,
                 lines
         ));
+    }
+
+    // ==================== POST-MIGRATION OPENING BALANCE ADJUSTMENT ====================
+
+    public record OpeningBalanceSnapshot(
+            int fiscalYear,
+            boolean provisional,
+            String voucherNo,
+            Map<String, Money> lockedSubledgerAccounts,
+            Map<String, Money> editableAccounts,
+            Money totalAktiva,
+            Money totalPasiva,
+            Money selisih
+    ) {}
+
+    public OpeningBalanceSnapshot getOpeningBalanceSnapshot(int fiscalYear) {
+        String voucherNo = "SALDO-AWAL-" + fiscalYear;
+        Optional<JournalEntry> opt = journalRepository.findByVoucherNo(voucherNo);
+        Map<String, Money> all = new LinkedHashMap<>();
+        boolean provisional = false;
+        if (opt.isPresent()) {
+            JournalEntry entry = opt.get();
+            provisional = entry.description() != null && entry.description().toLowerCase(Locale.ROOT).contains("provisional");
+            Set<String> debitAccounts = Set.of("1101", "1102", "1201");
+            for (JournalLine line : entry.lines()) {
+                long signed = debitAccounts.contains(line.accountCode())
+                        ? (line.debit().rupiah() - line.credit().rupiah())
+                        : (line.credit().rupiah() - line.debit().rupiah());
+                all.merge(line.accountCode(), Money.of(signed), Money::plus);
+            }
+            // Also detect provisional if 1101 and 1102 are both zero and sourceLabel was not marked final
+            if (!provisional && all.getOrDefault("1101", Money.ZERO).isZero() && all.getOrDefault("1102", Money.ZERO).isZero()
+                    && entry.referenceId() != null && !entry.referenceId().equals("FINAL_ADJUSTED")) {
+                provisional = true;
+            }
+        }
+        Map<String, Money> locked = new LinkedHashMap<>();
+        for (String c : List.of("1201", "3101", "3102", "3103", "2101", "2201", "2102")) {
+            locked.put(c, all.getOrDefault(c, Money.ZERO));
+        }
+        Map<String, Money> editable = new LinkedHashMap<>();
+        for (String c : EDITABLE_OPENING_ACCOUNTS) {
+            editable.put(c, all.getOrDefault(c, Money.ZERO));
+        }
+        Map<String, Money> combined = new LinkedHashMap<>(locked);
+        combined.putAll(editable);
+        long aktiva = sumAccounts(combined, "1101", "1102", "1201");
+        long pasiva = sumAccounts(combined,
+                "2101", "2102", "2103", "2201", "2202",
+                "2301", "2302", "2303", "2304", "2305", "2306",
+                "3101", "3102", "3103", "3201", "3301");
+        return new OpeningBalanceSnapshot(fiscalYear, provisional, voucherNo, locked, editable,
+                Money.of(aktiva), Money.of(pasiva), Money.of(aktiva - pasiva));
+    }
+
+    @Transactional
+    public OpeningBalanceSnapshot updateOpeningBalances(
+            int fiscalYear,
+            Map<String, Money> nonSubledgerBalances,
+            String reason,
+            String actor
+    ) {
+        if (reason == null || reason.isBlank()) {
+            throw new DomainException("Alasan penyesuaian saldo awal wajib diisi.");
+        }
+        for (String key : nonSubledgerBalances.keySet()) {
+            if (SUBLEDGER_OPENING_ACCOUNTS.contains(key)) {
+                throw new DomainException("Akun sub-ledger " + key + " terkunci dan tidak dapat diubah manual dari menu Saldo Awal.");
+            }
+        }
+        OpeningBalanceSnapshot before = getOpeningBalanceSnapshot(fiscalYear);
+        Map<String, Money> next = new LinkedHashMap<>(before.lockedSubledgerAccounts());
+        for (String code : EDITABLE_OPENING_ACCOUNTS) {
+            Money val = nonSubledgerBalances.getOrDefault(code, before.editableAccounts().getOrDefault(code, Money.ZERO));
+            if (val == null) val = Money.ZERO;
+            if (!"3201".equals(code) && val.isNegative()) {
+                throw new DomainException("Saldo awal akun " + code + " tidak boleh negatif.");
+            }
+            next.put(code, val);
+        }
+        long aktiva = sumAccounts(next, "1101", "1102", "1201");
+        long pasiva = sumAccounts(next,
+                "2101", "2102", "2103", "2201", "2202",
+                "2301", "2302", "2303", "2304", "2305", "2306",
+                "3101", "3102", "3103", "3201", "3301");
+        long selisih = aktiva - pasiva;
+        if (selisih != 0L) {
+            throw new DomainException("Neraca Saldo Awal tidak seimbang! Aktiva = " + Money.of(aktiva).formatRupiah()
+                    + ", Kewajiban + Ekuitas = " + Money.of(pasiva).formatRupiah()
+                    + ", Selisih = " + Money.of(selisih).formatRupiah() + ". Selisih wajib Rp 0.");
+        }
+
+        String safeActor = (actor == null || actor.isBlank()) ? "system" : actor.trim();
+        journalRepository.deleteByJournalTypeAndFiscalYear("OPENING_BALANCE", fiscalYear);
+        postOpeningJournal(fiscalYear, "SALDO-AWAL-" + fiscalYear, next, "FINAL_ADJUSTED", safeActor);
+
+        auditLogService.record(
+                safeActor,
+                "OPENING_BALANCE_ADJUSTED",
+                "OPENING_BALANCE",
+                String.valueOf(fiscalYear),
+                "Penyesuaian SALDO-AWAL-" + fiscalYear + " • Aktiva=" + Money.of(aktiva).formatRupiah()
+                        + " • Kas=" + next.getOrDefault("1101", Money.ZERO).formatRupiah()
+                        + " • Bank=" + next.getOrDefault("1102", Money.ZERO).formatRupiah()
+                        + " • Cadangan=" + next.getOrDefault("3201", Money.ZERO).formatRupiah()
+                        + " • Alasan: " + reason.trim()
+        );
+        return getOpeningBalanceSnapshot(fiscalYear);
     }
 
     private void ensureFiscalYearExists(int fy) {
@@ -1368,7 +1639,7 @@ public class ExcelMigrationService {
     }
 
     private String classifyKeluarJournalType(TabelarisExcelLine line) {
-        if ("MEMBER_EXIT".equals(line.sectionHint())) return "MEMBER_RESIGNATION";
+        if (line.sectionHint().startsWith("MEMBER_EXIT")) return "MEMBER_RESIGNATION";
         for (String code : line.accountAmounts().keySet()) {
             if (code.startsWith("23") || code.equals("3201") || code.equals("2202")) return "FUND_DISBURSEMENT";
             if (code.equals("5102") || code.equals("5103") || code.equals("2103")) return "EXPENSE";
@@ -1385,7 +1656,17 @@ public class ExcelMigrationService {
                 return e.getValue();
             }
         }
-        return null;
+        // Fallback: fuzzy match (handles e.g. "Made Sunarsih" -> "MADE SUNARSIH BADRA")
+        Long bestId = null;
+        double bestScore = 0.0;
+        for (Map.Entry<String, Long> e : memberIdByNormName.entrySet()) {
+            double score = PoiExcelWorkbookParser.fuzzyNameScore(upper, e.getKey());
+            if (score > bestScore && score >= 0.72) {
+                bestScore = score;
+                bestId = e.getValue();
+            }
+        }
+        return bestId;
     }
 
     private String normalizeTrancheKey(String uraian) {

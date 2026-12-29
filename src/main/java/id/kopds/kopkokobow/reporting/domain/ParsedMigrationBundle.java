@@ -32,7 +32,9 @@ public record ParsedMigrationBundle(
             String tempatTinggal,
             long crpjakOpening,
             long crpjakClosing,
+            long pokokOpening,
             long pokok,
+            int joinMonth,
             long wajibOpening,
             long wajibClosing,
             long swkOpening,
@@ -46,6 +48,10 @@ public record ParsedMigrationBundle(
     ) {
         public long totalSimpananClosing() {
             return pokok + wajibClosing + swkClosing + sukarelaClosing;
+        }
+
+        public boolean isNewInFiscalYear() {
+            return joinMonth > 0;
         }
     }
 

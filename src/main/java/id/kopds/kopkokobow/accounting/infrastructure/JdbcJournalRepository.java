@@ -174,6 +174,18 @@ public class JdbcJournalRepository implements JournalRepository {
                 .update();
     }
 
+    @Override
+    public void deleteByJournalTypeAndFiscalYear(String journalType, int fiscalYear) {
+        jdbc.sql("DELETE FROM journal_lines WHERE journal_id IN (SELECT id FROM journals WHERE journal_type = :jt AND fiscal_year = :fy)")
+                .param("jt", journalType)
+                .param("fy", fiscalYear)
+                .update();
+        jdbc.sql("DELETE FROM journals WHERE journal_type = :jt AND fiscal_year = :fy")
+                .param("jt", journalType)
+                .param("fy", fiscalYear)
+                .update();
+    }
+
     private List<JournalLine> loadLines(Long journalId) {
         return jdbc.sql("""
                 SELECT id, account_code, debit, credit, member_id, memo

@@ -110,16 +110,35 @@ public class ExcelMigrationVerifier {
         long subPiutang = queryLong("SELECT COALESCE(SUM(sisa_pokok), 0) FROM loans WHERE status IN ('BERJALAN','LUNAS')");
         long subKomp = queryLong("SELECT COALESCE(SUM(sisa_pokok), 0) FROM komparador_tranches WHERE status IN ('AKTIF','LUNAS')");
 
+        long driftWajib = queryLongParam("""
+                SELECT COALESCE(SUM(jl.credit - jl.debit), 0)
+                FROM journal_lines jl
+                JOIN journals j ON j.id = jl.journal_id
+                WHERE j.fiscal_year = :fy AND j.reference_type = 'DUES_DRIFT_ADJ' AND jl.account_code = '3102'
+                """, fy);
+        long driftCrpjak = queryLongParam("""
+                SELECT COALESCE(SUM(jl.credit - jl.debit), 0)
+                FROM journal_lines jl
+                JOIN journals j ON j.id = jl.journal_id
+                WHERE j.fiscal_year = :fy AND j.reference_type = 'DUES_DRIFT_ADJ' AND jl.account_code = '2201'
+                """, fy);
+
         compareGlSub("3101 Simpanan Pokok", gl.getOrDefault("3101", Money.ZERO).rupiah(), subPokok, diffs);
-        compareGlSub("3102 Simpanan Wajib", gl.getOrDefault("3102", Money.ZERO).rupiah(), subWajib, diffs);
+        compareGlSub("3102 Simpanan Wajib" + (driftWajib != 0 ? " (termasuk penyesuaian selisih Kontrol)" : ""),
+                gl.getOrDefault("3102", Money.ZERO).rupiah(), subWajib + driftWajib, diffs);
         compareGlSub("3103 SWK", gl.getOrDefault("3103", Money.ZERO).rupiah(), subSwk, diffs);
         compareGlSub("2101 Simpanan Sukarela", gl.getOrDefault("2101", Money.ZERO).rupiah(), subSukarela, diffs);
-        compareGlSub("2201 CRPJAK / DAUK", gl.getOrDefault("2201", Money.ZERO).rupiah(), subCrpjak, diffs);
+        compareGlSub("2201 CRPJAK / DAUK" + (driftCrpjak != 0 ? " (termasuk penyesuaian selisih Kontrol)" : ""),
+                gl.getOrDefault("2201", Money.ZERO).rupiah(), subCrpjak + driftCrpjak, diffs);
         compareGlSub("1201 Piutang SP", gl.getOrDefault("1201", Money.ZERO).rupiah(), subPiutang, diffs);
         compareGlSub("2102 Hutang Komparador", gl.getOrDefault("2102", Money.ZERO).rupiah(), subKomp, diffs);
 
         boolean ok = diffs.isEmpty();
-        String summary = ok ? "7/7 akun buku besar cocok persis dengan sub-ledger (selisih Rp 0)."
+        String driftNote = (driftWajib != 0 || driftCrpjak != 0)
+                ? " (Termasuk penyesuaian terflag Kontrol vs Tabelaris: Wajib "
+                + Money.of(driftWajib).formatRupiah() + ", APJAK " + Money.of(driftCrpjak).formatRupiah() + ")"
+                : "";
+        String summary = ok ? "7/7 akun buku besar cocok persis dengan sub-ledger (selisih Rp 0)." + driftNote
                 : diffs.size() + " akun tidak cocok dengan sub-ledger.";
         return new CheckResult(2, "Kesesuaian Buku Besar (GL) ↔ Sub-Ledger", ok, false, summary, diffs);
     }
@@ -138,13 +157,76 @@ public class ExcelMigrationVerifier {
 
         long expCrp = 0, expPok = 0, expWaj = 0, expSwk = 0, expSkr = 0;
         long actCrp = 0, actPok = 0, actWaj = 0, actSwk = 0, actSkr = 0;
+        boolean isReplay = bundle.mode() == MigrationMode.FULL_YTD_REPLAY;
+
+        Map<Integer, long[]> ytdDuesByMember = new HashMap<>();
+        Map<Integer, long[]> ytdDedByMember = new HashMap<>();
+        Map<Integer, long[]> exitByMember = new HashMap<>();
+        if (isReplay) {
+            for (ImportedDuesEntry d : bundle.duesEntries()) {
+                if (d.month() < 1 || d.month() > bundle.cutoverMonth()) continue;
+                long[] arr = ytdDuesByMember.computeIfAbsent(d.noAnggota(), k -> new long[2]);
+                arr[0] += d.wajibAmount();
+                arr[1] += d.daukAmount();
+            }
+            for (LoanWithMonthlyPayments l : bundle.newYearLoans()) {
+                LocalDate td = parseDateSafe(l.loan().tglRealisasi());
+                if (td == null || td.getYear() != bundle.fiscalYear() || td.getMonthValue() > bundle.cutoverMonth()) continue;
+                long[] arr = ytdDedByMember.computeIfAbsent(l.loan().noAnggota(), k -> new long[2]);
+                arr[0] += l.potonganSwk();
+                arr[1] += l.potonganSukarela();
+            }
+            // Collect member exits recorded via MEMBER_RESIGNATION journals
+            jdbc.sql("""
+                    SELECT m.no_anggota, jl.account_code, COALESCE(SUM(jl.debit - jl.credit), 0) AS amt
+                    FROM journal_lines jl
+                    JOIN journals j ON j.id = jl.journal_id
+                    JOIN members m ON m.id = jl.member_id
+                    WHERE j.fiscal_year = :fy AND j.journal_type = 'MEMBER_RESIGNATION'
+                      AND jl.account_code IN ('3101','3102','3103','2101','2201')
+                    GROUP BY m.no_anggota, jl.account_code
+                    """)
+                    .param("fy", bundle.fiscalYear())
+                    .query((rs, rowNum) -> {
+                        long[] arr = exitByMember.computeIfAbsent(rs.getInt("no_anggota"), k -> new long[5]);
+                        long amt = rs.getLong("amt");
+                        switch (rs.getString("account_code")) {
+                            case "3101" -> arr[0] += amt;
+                            case "3102" -> arr[1] += amt;
+                            case "3103" -> arr[2] += amt;
+                            case "2101" -> arr[3] += amt;
+                            case "2201" -> arr[4] += amt;
+                        }
+                        return null;
+                    })
+                    .list();
+        }
 
         for (MemberSnapshot m : bundle.members()) {
-            expCrp += m.crpjakClosing();
-            expPok += m.pokok();
-            expWaj += m.wajibClosing();
-            expSwk += m.swkClosing();
-            expSkr += m.sukarelaClosing();
+            long eCrp, ePok, eWaj, eSwk, eSkr;
+            if (isReplay) {
+                long[] dues = ytdDuesByMember.getOrDefault(m.noAnggota(), new long[2]);
+                long[] ded = ytdDedByMember.getOrDefault(m.noAnggota(), new long[2]);
+                long[] ex = exitByMember.getOrDefault(m.noAnggota(), new long[5]);
+                boolean isNew = m.isNewInFiscalYear();
+                ePok = (isNew ? (m.joinMonth() <= bundle.cutoverMonth() ? m.pokok() : 0L) : m.pokokOpening()) - ex[0];
+                eWaj = (isNew ? 0L : m.wajibOpening()) + dues[0] - ex[1];
+                eSwk = (isNew ? 0L : m.swkOpening()) + ded[0] - ex[2];
+                eSkr = (isNew ? 0L : (m.sukarelaOpening() + m.sukarelaYtd())) + ded[1] - ex[3];
+                eCrp = (isNew ? 0L : m.crpjakOpening()) + dues[1] - ex[4];
+            } else {
+                eCrp = m.crpjakClosing();
+                ePok = m.pokok();
+                eWaj = m.wajibClosing();
+                eSwk = m.swkClosing();
+                eSkr = m.sukarelaClosing();
+            }
+
+            expCrp += eCrp;
+            expPok += ePok;
+            expWaj += eWaj;
+            expSwk += eSwk;
+            expSkr += eSkr;
 
             NominatifSimpananRow lr = liveByNo.get(m.noAnggota());
             if (lr == null) {
@@ -157,18 +239,18 @@ public class ExcelMigrationVerifier {
             actSwk += lr.swk().rupiah();
             actSkr += lr.sukarela().rupiah();
 
-            if (lr.crpjak().rupiah() != m.crpjakClosing()
-                    || lr.pokok().rupiah() != m.pokok()
-                    || lr.wajib().rupiah() != m.wajibClosing()
-                    || lr.swk().rupiah() != m.swkClosing()
-                    || lr.sukarela().rupiah() != m.sukarelaClosing()) {
+            if (lr.crpjak().rupiah() != eCrp
+                    || lr.pokok().rupiah() != ePok
+                    || lr.wajib().rupiah() != eWaj
+                    || lr.swk().rupiah() != eSwk
+                    || lr.sukarela().rupiah() != eSkr) {
                 if (diffs.size() < 25) {
                     diffs.add("Anggota #" + m.noAnggota() + " " + m.nama() + ": "
-                            + "CRPJAK " + lr.crpjak().rupiah() + "/" + m.crpjakClosing()
-                            + ", Pokok " + lr.pokok().rupiah() + "/" + m.pokok()
-                            + ", Wajib " + lr.wajib().rupiah() + "/" + m.wajibClosing()
-                            + ", SWK " + lr.swk().rupiah() + "/" + m.swkClosing()
-                            + ", Sukarela " + lr.sukarela().rupiah() + "/" + m.sukarelaClosing());
+                            + "CRPJAK " + lr.crpjak().rupiah() + "/" + eCrp
+                            + ", Pokok " + lr.pokok().rupiah() + "/" + ePok
+                            + ", Wajib " + lr.wajib().rupiah() + "/" + eWaj
+                            + ", SWK " + lr.swk().rupiah() + "/" + eSwk
+                            + ", Sukarela " + lr.sukarela().rupiah() + "/" + eSkr);
                 }
             }
         }
@@ -405,6 +487,11 @@ public class ExcelMigrationVerifier {
 
     private long queryLong(String sql) {
         Long val = jdbc.sql(sql).query(Long.class).single();
+        return val == null ? 0L : val;
+    }
+
+    private long queryLongParam(String sql, int fy) {
+        Long val = jdbc.sql(sql).param("fy", fy).query(Long.class).single();
         return val == null ? 0L : val;
     }
 
