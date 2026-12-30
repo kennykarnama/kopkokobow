@@ -18,9 +18,8 @@ jdbc.url=jdbc:postgresql://<host>:26257/kopdsdev?sslmode=verify-full&user=<user>
 - **System Tray Icon:** The Koperasi DHS emblem appears in the Windows taskbar tray (or OS tray) with **Buka Koperasi DHS** and **Keluar (Matikan Aplikasi)** so users can shut down cleanly without Task Manager.
 - **Dedicated App Window:** Launches Microsoft Edge / Google Chrome directly in `--app=` mode without a black console window.
 
-## 3. Windows — Option A: Portable `.zip` (Pre-built Download or Build on macOS)
-**Currently uploaded GCS archive (previous brand build):**
-- https://storage.googleapis.com/kennyf/Koperasi-DS-1.0.0-windows-x64.zip
+## 3. Windows — Option A: Portable `.zip` (Legacy `jpackage` Build on macOS)
+> **Looking for the latest pre-built download?** Use the **v1.6.1 Electron** installers on GCS in [Section 6](#6-electron-desktop-app-current-distribution) below.
 
 Because Java's `jpackage` only builds native installers for the host OS, use this script on your Mac to produce a self-contained Windows x64 bundle (includes Eclipse Temurin JRE 25 — end users do **not** need Java installed):
 ```bash
@@ -54,7 +53,14 @@ chmod +x scripts/package-desktop-mac.sh
 ```
 Output: `target/dist/Koperasi DHS-1.0.0.dmg` (with `packaging/icons/koperasi-dhs.icns`).
 
-## 6. Electron Desktop App (Sidecar Shell — In Preparation)
+## 6. Electron Desktop App (Current Distribution)
+
+### Latest Pre-Built Downloads (`v1.6.1` on GCS)
+- **Windows x64 Installer (Recommended — auto-updates):** [Koperasi DHS Setup 1.6.1.exe](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS%20Setup%201.6.1.exe)
+- **Windows x64 Portable (No install):** [Koperasi DHS 1.6.1.exe](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS%201.6.1.exe)
+- **macOS Apple Silicon (`arm64` DMG):** [Koperasi DHS-1.6.1-arm64.dmg](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS-1.6.1-arm64.dmg)
+- **macOS Intel (`x64` DMG):** [Koperasi DHS-1.6.1-x64.dmg](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS-1.6.1-x64.dmg)
+
 An isolated Electron shell lives under `desktop/` and spawns the Spring Boot + Vaadin backend headless on `127.0.0.1`:
 - **Minimize to System Tray:** Clicking the window close button (`X`) hides the window to the System Tray while keeping the backend running. Use the tray menu **Keluar (Matikan Aplikasi)** (or `Cmd+Q` on macOS) to shut down cleanly.
 - **First-Run DB Setup:** Reuses `~/.kopkokobow/config.properties` (and `JDBC_DATABASE_URL`) with a native Chromium setup dialog compatible with `DatabaseConfig.java`.

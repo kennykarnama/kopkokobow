@@ -6,18 +6,24 @@ Desktop-first cooperative management and double-entry accounting system for **Ko
 
 ---
 
-## Windows Download (Portable — No Java Install Required)
+## Desktop Download (v1.6.1 — No Java Install Required)
 
-Pre-built, self-contained Windows x64 bundle (includes Eclipse Temurin JRE 25, ~111 MB):
+Pre-built, self-contained Electron desktop builds with bundled **Eclipse Temurin JRE 25** (hosted on Google Cloud Storage):
 
-- **Currently uploaded archive on GCS:** [Koperasi-DS-1.0.0-windows-x64.zip](https://storage.googleapis.com/kennyf/Koperasi-DS-1.0.0-windows-x64.zip) *(previous brand build; rebuild outputs `target/dist/Koperasi-DHS-1.0.0-windows-x64.zip`)*
+| Platform | Variant | Download | Notes |
+|---|---|---|---|
+| **Windows x64** | **Installer (Recommended)** | [Koperasi DHS Setup 1.6.1.exe](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS%20Setup%201.6.1.exe) | 213 MiB · Desktop/Start Menu shortcuts · supports auto-updates |
+| **Windows x64** | Portable | [Koperasi DHS 1.6.1.exe](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS%201.6.1.exe) | 190 MiB · Standalone, no install required (manual updates) |
+| **macOS Apple Silicon** | `arm64` DMG | [Koperasi DHS-1.6.1-arm64.dmg](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS-1.6.1-arm64.dmg) | 244 MiB · M1/M2/M3/M4 Macs |
+| **macOS Intel** | `x64` DMG | [Koperasi DHS-1.6.1-x64.dmg](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS-1.6.1-x64.dmg) | 234 MiB · Intel Macs |
 
-### Quick Setup on Windows 10 / 11
-1. Extract the downloaded ZIP to a permanent folder (for example, `C:\Aplikasi\Koperasi-DHS`).
-2. Double-click **`Buat Shortcut Desktop.bat`** once to pin **Koperasi DHS** to your Desktop and Start Menu.
-3. Double-click **`Koperasi DHS`** to launch. On first run, paste your PostgreSQL / CockroachDB `JDBC_DATABASE_URL` into the setup dialog and click **Simpan & Jalankan** — it is saved automatically to `%USERPROFILE%\.kopkokobow\config.properties`.
+### Quick Setup
+1. Download the build for your OS above (ignore `.blockmap` and `latest*.yml` — those are for the built-in auto-updater).
+2. **Windows:** Run `Koperasi DHS Setup 1.6.1.exe`. If Windows SmartScreen warns on first launch (unsigned build), click **More info → Run anyway**.
+3. **macOS:** Open the `.dmg` and drag **Koperasi DHS** to **Applications**.
+4. On first run, paste your PostgreSQL / CockroachDB `JDBC_DATABASE_URL` into the setup dialog and click **Simpan & Jalankan** — it is saved automatically to `%USERPROFILE%\.kopkokobow\config.properties` (Windows) or `~/.kopkokobow/config.properties` (macOS/Linux).
 
-> To close the app cleanly, right-click the Koperasi DHS icon in the Windows System Tray and choose **Keluar (Matikan Aplikasi)**.
+> To close the app cleanly, right-click the Koperasi DHS icon in the System Tray and choose **Keluar (Matikan Aplikasi)** (or `Cmd+Q` on macOS).
 
 ---
 
@@ -58,6 +64,12 @@ mvn spring-boot:run -Dspring-boot.run.arguments="--kopkokobow.desktop.auto-open=
 
 All installers are built locally using the scripts under `scripts/` (see [README-DESKTOP.md](README-DESKTOP.md) for details):
 
+### Electron Desktop Builds (Primary)
+- **Windows x64 (NSIS installer + portable):** `./scripts/package-desktop-electron-win.sh`
+- **macOS (`arm64` + `x64` `.dmg` & `.zip`):** `./scripts/package-desktop-electron-mac.sh`
+- **Publish release artifacts to GCS:** `DRY_RUN=true GCP_PROJECT=kennyx-500614 ./scripts/publish-electron-gcs.sh`
+
+### Legacy `jpackage` Builds
 - **Portable Windows x64 `.zip` (built on macOS):** `./scripts/package-desktop-win-portable.sh`
 - **Native Windows `.exe` / `.msi` installer (built on Windows with JDK 25 + WiX):** `.\scripts\package-desktop-win.ps1`
 - **macOS `.dmg` installer (built on macOS with JDK 25):** `./scripts/package-desktop-mac.sh`
