@@ -19,6 +19,7 @@ import id.kopds.kopkokobow.reporting.domain.BuktiPenerimaanKasRow;
 import id.kopds.kopkokobow.reporting.domain.DaftarPeminjamReport;
 import id.kopds.kopkokobow.reporting.domain.DaftarPeminjamRow;
 import id.kopds.kopkokobow.reporting.domain.KomparadorAgreementData;
+import id.kopds.kopkokobow.reporting.domain.LoanApplicationFormData;
 import id.kopds.kopkokobow.reporting.domain.KontrolHutangRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolWajibRow;
 import id.kopds.kopkokobow.reporting.domain.MonthPayStatus;
@@ -34,6 +35,7 @@ import id.kopds.kopkokobow.treasury.application.TreasuryService.TransferCmd;
 import id.kopds.kopkokobow.treasury.domain.TransferDirection;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import com.lowagie.text.pdf.PdfReader;
+import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -809,6 +811,105 @@ class ReportingAndShuRatTest {
         assertTrue(reportingService.getNominatifKomparador(fy + 1).stream()
                 .noneMatch(r -> "KMP-LUNAS-2026".equals(r.kodeTranche())),
                 "Settled prior-year tranche with zero activity must not appear in next year Nominatif Komparador");
+    }
+
+    @Test
+    void loanApplicationFormPdfAndMemberProfileRoundTrip() throws Exception {
+        // 1. Register member with optional pekerjaan & jenisKelamin via V16 columns, then update via loan form helper
+        var reg = membershipService.registerMember(new RegisterMemberCmd(
+                980, 980, "I Wayan Sudarmawan Putranta", "081234567890",
+                "Jl. Yos Sudarso No. 25 RT 17 RW 05 Kel. Seketeng Kec. Sumbawa Besar",
+                LocalDate.of(2026, 1, 10),
+                Money.of(100_000), Money.of(50_000), Money.of(50_000), Money.ZERO,
+                AccountCode.KAS_TUNAI.code(), "Test loan form member",
+                "Pegawai Negeri Sipil", "Laki-laki"
+        ), "bendahara");
+
+        var fetched = membershipService.getMemberDetail(reg.member().id());
+        assertEquals("Pegawai Negeri Sipil", fetched.pekerjaan());
+        assertEquals("Laki-laki", fetched.jenisKelamin());
+
+        var updated = membershipService.updateLoanFormProfile(
+                reg.member().id(), "081299998888",
+                "Kelurahan Uma Sima Gang Melati No. 12B RT 04 RW 02 Sumbawa Besar NTB",
+                "Wiraswasta", "Perempuan"
+        );
+        assertEquals("081299998888", updated.noHp());
+        assertEquals("Kelurahan Uma Sima Gang Melati No. 12B RT 04 RW 02 Sumbawa Besar NTB", updated.tempatTinggal());
+        assertEquals("Wiraswasta", updated.pekerjaan());
+        assertEquals("Perempuan", updated.jenisKelamin());
+
+        // 2. Preserving pekerjaan & jenisKelamin on legacy 6-arg updateProfile
+        var preserved = membershipService.updateProfile(
+                reg.member().id(), updated.nama(), updated.noHp(), updated.tempatTinggal(),
+                updated.tglGabung(), "Catatan baru"
+        );
+        assertEquals("Wiraswasta", preserved.pekerjaan());
+        assertEquals("Perempuan", preserved.jenisKelamin());
+
+        // 3. Pre-filled 2-page A4 PDF
+        LocalDate tgl = LocalDate.of(2026, 12, 30);
+        LoanApplicationFormData prefilled = new LoanApplicationFormData(
+                preserved.nama(),
+                preserved.tempatTinggal(),
+                preserved.pekerjaan(),
+                preserved.jenisKelamin(),
+                preserved.noHp(),
+                "980 (Urut 980)",
+                "PK-202612-0099",
+                tgl,
+                Money.of(15_000_000),
+                20,
+                tgl.plusMonths(1),
+                tgl.plusMonths(20),
+                LoanApplicationFormData.DEFAULT_KOTA,
+                LoanApplicationFormData.DEFAULT_SEKRETARIS,
+                LoanApplicationFormData.DEFAULT_KETUA,
+                true
+        );
+        byte[] pdfBytes = pdfWriter.exportLoanApplicationForm(prefilled);
+        assertPdfValid(pdfBytes, 2);
+        try (PdfReader reader = new PdfReader(pdfBytes)) {
+            assertEquals(2, reader.getNumberOfPages(), "Loan application form MUST be strictly 2 A4 pages");
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            String p1 = extractor.getTextFromPage(1);
+            String p2 = extractor.getTextFromPage(2);
+            String all = p1 + "\n" + p2;
+
+            assertTrue(all.contains("Koperasi Dana Hidup Sejahtera"));
+            assertTrue(all.contains("dan/atau"));
+            assertFalse(all.contains("Dharma Sentana"), "Legacy name Dharma Sentana must be replaced");
+            assertFalse(all.contains("dana tau"), "Typo 'dana tau' must be fixed");
+            assertTrue(p1.contains("Halaman 1"));
+            assertTrue(p1.contains("PK-202612-0099"));
+            assertTrue(p1.contains("Rp. 15.000.000,-"));
+            assertTrue(p1.contains("Wiraswasta"));
+            assertTrue(p1.contains("Perempuan"));
+            assertTrue(p2.contains("Halaman 2"));
+            assertTrue(p2.contains("Komang Karmanta"));
+            assertTrue(p2.contains("I Gede Suweca"));
+            assertTrue(p2.contains("Sumbawa Besar, 30 Desember 2026"));
+            assertTrue(p2.contains("Rp. 15.000.000,-"));
+            assertTrue(p2.contains(preserved.nama()));
+        }
+
+        // 4. Blank approval lines + null optional fields also strictly 2 pages without NPE
+        LoanApplicationFormData blankForm = new LoanApplicationFormData(
+                "ANGGOTA TEST", null, null, null, null,
+                "001", "PK-BLANK-1", tgl,
+                Money.of(5_000_000), 10, tgl.plusMonths(1), tgl.plusMonths(10),
+                null, null, null, false
+        );
+        byte[] blankBytes = pdfWriter.exportLoanApplicationForm(blankForm);
+        assertPdfValid(blankBytes, 2);
+        try (PdfReader reader = new PdfReader(blankBytes)) {
+            assertEquals(2, reader.getNumberOfPages(), "Blank loan application form MUST be strictly 2 A4 pages");
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            String p2 = extractor.getTextFromPage(2);
+            assertTrue(p2.contains("Komang Karmanta"));
+            assertTrue(p2.contains("I Gede Suweca"));
+            assertFalse(p2.contains("30 Desember 2026"), "When prefillApprovalBlanks=false, signature date should be blank dots");
+        }
     }
 
     private void assertPdfValid(byte[] bytes, int minPages) throws Exception {

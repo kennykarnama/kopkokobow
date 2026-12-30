@@ -18,6 +18,8 @@ public record Member(
         String nama,
         String noHp,
         String tempatTinggal,
+        String pekerjaan,
+        String jenisKelamin,
         MemberStatus status,
         LocalDate tglGabung,
         LocalDate tglKeluar,

@@ -1,0 +1,2 @@
+ALTER TABLE members ADD COLUMN IF NOT EXISTS pekerjaan TEXT;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS jenis_kelamin TEXT;

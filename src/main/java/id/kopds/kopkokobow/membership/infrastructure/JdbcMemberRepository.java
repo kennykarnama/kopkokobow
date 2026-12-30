@@ -30,7 +30,8 @@ import java.util.Optional;
 public class JdbcMemberRepository implements MemberRepository {
 
     private static final String BASE_SELECT = """
-            SELECT m.id, m.no_anggota, m.no_urut, m.nama, m.no_hp, m.tempat_tinggal, m.status, m.tgl_gabung, m.tgl_keluar, m.catatan,
+            SELECT m.id, m.no_anggota, m.no_urut, m.nama, m.no_hp, m.tempat_tinggal, m.pekerjaan, m.jenis_kelamin,
+                   m.status, m.tgl_gabung, m.tgl_keluar, m.catatan,
                    COALESCE(s.simpanan_pokok, 0) AS pokok,
                    COALESCE(s.simpanan_wajib, 0) AS wajib,
                    COALESCE(s.swk, 0) AS swk,
@@ -124,17 +125,19 @@ public class JdbcMemberRepository implements MemberRepository {
     }
 
     @Override
-    public Long insertMemberWithSavings(int noAnggota, int noUrut, String nama, String noHp, String tempatTinggal, LocalDate tglGabung, String catatan, SavingsSnapshot s) {
+    public Long insertMemberWithSavings(int noAnggota, int noUrut, String nama, String noHp, String tempatTinggal, String pekerjaan, String jenisKelamin, LocalDate tglGabung, String catatan, SavingsSnapshot s) {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.sql("""
-                INSERT INTO members (no_anggota, no_urut, nama, no_hp, tempat_tinggal, status, tgl_gabung, catatan)
-                VALUES (:noAnggota, :noUrut, :nama, :noHp, :tempatTinggal, 'AKTIF', :tglGabung, :catatan)
+                INSERT INTO members (no_anggota, no_urut, nama, no_hp, tempat_tinggal, pekerjaan, jenis_kelamin, status, tgl_gabung, catatan)
+                VALUES (:noAnggota, :noUrut, :nama, :noHp, :tempatTinggal, :pekerjaan, :jenisKelamin, 'AKTIF', :tglGabung, :catatan)
                 """)
                 .param("noAnggota", noAnggota)
                 .param("noUrut", noUrut)
                 .param("nama", nama)
                 .param("noHp", noHp)
                 .param("tempatTinggal", tempatTinggal)
+                .param("pekerjaan", pekerjaan)
+                .param("jenisKelamin", jenisKelamin)
                 .param("tglGabung", tglGabung == null ? null : tglGabung.toString())
                 .param("catatan", catatan)
                 .update(kh, "id");
@@ -158,17 +161,36 @@ public class JdbcMemberRepository implements MemberRepository {
     }
 
     @Override
-    public void updateProfile(Long memberId, String nama, String noHp, String tempatTinggal, LocalDate tglGabung, String catatan) {
+    public void updateProfile(Long memberId, String nama, String noHp, String tempatTinggal, String pekerjaan, String jenisKelamin, LocalDate tglGabung, String catatan) {
         jdbc.sql("""
                 UPDATE members
-                SET nama = :nama, no_hp = :noHp, tempat_tinggal = :tempatTinggal, tgl_gabung = :tglGabung, catatan = :catatan
+                SET nama = :nama, no_hp = :noHp, tempat_tinggal = :tempatTinggal,
+                    pekerjaan = :pekerjaan, jenis_kelamin = :jenisKelamin,
+                    tgl_gabung = :tglGabung, catatan = :catatan
                 WHERE id = :id
                 """)
                 .param("nama", nama)
                 .param("noHp", noHp)
                 .param("tempatTinggal", tempatTinggal)
+                .param("pekerjaan", pekerjaan)
+                .param("jenisKelamin", jenisKelamin)
                 .param("tglGabung", tglGabung == null ? null : tglGabung.toString())
                 .param("catatan", catatan)
+                .param("id", memberId)
+                .update();
+    }
+
+    @Override
+    public void updateLoanFormProfile(Long memberId, String noHp, String tempatTinggal, String pekerjaan, String jenisKelamin) {
+        jdbc.sql("""
+                UPDATE members
+                SET no_hp = :noHp, tempat_tinggal = :tempatTinggal, pekerjaan = :pekerjaan, jenis_kelamin = :jenisKelamin
+                WHERE id = :id
+                """)
+                .param("noHp", noHp)
+                .param("tempatTinggal", tempatTinggal)
+                .param("pekerjaan", pekerjaan)
+                .param("jenisKelamin", jenisKelamin)
                 .param("id", memberId)
                 .update();
     }
@@ -523,6 +545,8 @@ public class JdbcMemberRepository implements MemberRepository {
                 rs.getString("nama"),
                 rs.getString("no_hp"),
                 rs.getString("tempat_tinggal"),
+                rs.getString("pekerjaan"),
+                rs.getString("jenis_kelamin"),
                 MemberStatus.valueOf(rs.getString("status")),
                 tglGabungStr == null || tglGabungStr.isBlank() ? null : LocalDate.parse(tglGabungStr),
                 tglKeluarStr == null || tglKeluarStr.isBlank() ? null : LocalDate.parse(tglKeluarStr),

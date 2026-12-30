@@ -300,6 +300,20 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         contactMeta.getStyle().set("font-size", "0.8rem").set("color", "var(--kop-muted)").set("margin-top", "0.15rem");
         titleWrap.add(metaRow, nameEl, subMeta, contactMeta);
 
+        String jobText = (m.pekerjaan() == null || m.pekerjaan().isBlank()) ? null : m.pekerjaan();
+        String genderText = (m.jenisKelamin() == null || m.jenisKelamin().isBlank()) ? null : m.jenisKelamin();
+        if (jobText != null || genderText != null) {
+            StringBuilder extra = new StringBuilder();
+            if (jobText != null) extra.append("Pekerjaan: ").append(jobText);
+            if (genderText != null) {
+                if (!extra.isEmpty()) extra.append(" • ");
+                extra.append("Jenis Kelamin: ").append(genderText);
+            }
+            Div extraMeta = new Div(extra.toString());
+            extraMeta.getStyle().set("font-size", "0.8rem").set("color", "var(--kop-muted)").set("margin-top", "0.15rem");
+            titleWrap.add(extraMeta);
+        }
+
         if (m.catatan() != null && !m.catatan().isBlank()) {
             Div noteEl = new Div("Catatan: " + m.catatan());
             noteEl.getStyle().set("font-size", "0.78rem").set("color", "#475569").set("margin-top", "0.25rem");
@@ -507,6 +521,14 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         tempatTinggal.setRequiredIndicatorVisible(true);
         tempatTinggal.setPlaceholder("Contoh: Jl. Raya Puputan No. 10, Denpasar");
 
+        TextField pekerjaan = new TextField("Pekerjaan (opsional)");
+        pekerjaan.setPlaceholder("Mis. PNS, Wiraswasta, Petani");
+
+        ComboBox<String> jenisKelamin = new ComboBox<>("Jenis Kelamin (opsional)");
+        jenisKelamin.setItems("Laki-laki", "Perempuan");
+        jenisKelamin.setClearButtonVisible(true);
+        jenisKelamin.setAllowCustomValue(false);
+
         NumberField pokok = rupiahField("Simpanan Pokok (Rp)", policy.simpananPokok().rupiah());
         NumberField wajib = rupiahField("Simpanan Wajib Awal (Rp)", policy.wajibBulanan().rupiah());
         NumberField dauk = rupiahField("APJAK / DAUK Awal (Rp)", policy.daukBulanan().rupiah());
@@ -528,7 +550,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         }
         refreshSum.run();
 
-        FormLayout form = new FormLayout(noAgt, noUrut, nama, noHp, tglGabung, tempatTinggal, pokok, wajib, dauk, sukarela, cashAcc);
+        FormLayout form = new FormLayout(noAgt, noUrut, nama, noHp, tglGabung, tempatTinggal, pekerjaan, jenisKelamin, pokok, wajib, dauk, sukarela, cashAcc);
         form.setColspan(nama, 2);
         form.setColspan(tempatTinggal, 2);
         dialog.add(regPhotoStrip, form, catatan, sumBox);
@@ -548,7 +570,9 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
                         Money.of(Math.round(nz(dauk))),
                         Money.of(Math.round(nz(sukarela))),
                         cashAccountCode(cashAcc.getValue()),
-                        catatan.getValue()
+                        catatan.getValue(),
+                        pekerjaan.getValue(),
+                        jenisKelamin.getValue()
                 ), currentActor());
                 if (pendingPhotoBytes[0] != null && pendingPhotoBytes[0].length > 0) {
                     try {
@@ -596,6 +620,20 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         tempatTinggal.setPlaceholder("Contoh: Jl. Raya Puputan No. 10, Denpasar");
         tempatTinggal.setWidthFull();
 
+        TextField pekerjaan = new TextField("Pekerjaan");
+        pekerjaan.setValue(m.pekerjaan() == null ? "" : m.pekerjaan());
+        pekerjaan.setPlaceholder("Mis. PNS, Wiraswasta, Petani");
+        pekerjaan.setWidthFull();
+
+        ComboBox<String> jenisKelamin = new ComboBox<>("Jenis Kelamin");
+        jenisKelamin.setItems("Laki-laki", "Perempuan");
+        jenisKelamin.setClearButtonVisible(true);
+        jenisKelamin.setAllowCustomValue(false);
+        if (m.jenisKelamin() != null && !m.jenisKelamin().isBlank()) {
+            jenisKelamin.setValue(m.jenisKelamin());
+        }
+        jenisKelamin.setWidthFull();
+
         DatePicker tglGabung = new DatePicker("Tanggal Bergabung");
         tglGabung.setValue(m.tglGabung());
         tglGabung.setWidthFull();
@@ -611,13 +649,14 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         photoRow.setAlignItems(Alignment.CENTER);
         photoRow.setPadding(false);
 
-        dialog.add(new VerticalLayout(photoRow, nama, noHp, tempatTinggal, tglGabung, catatan));
+        dialog.add(new VerticalLayout(photoRow, nama, noHp, tempatTinggal, pekerjaan, jenisKelamin, tglGabung, catatan));
 
         Button cancelBtn = new Button("Batal", e -> dialog.close());
         Button saveBtn = new Button("Simpan Perubahan", e -> {
             try {
                 Member updated = membershipService.updateProfile(
                         m.id(), nama.getValue(), noHp.getValue(), tempatTinggal.getValue(),
+                        pekerjaan.getValue(), jenisKelamin.getValue(),
                         tglGabung.getValue(), catatan.getValue()
                 );
                 dialog.close();

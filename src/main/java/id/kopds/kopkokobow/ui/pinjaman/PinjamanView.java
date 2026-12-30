@@ -56,6 +56,7 @@ import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
 import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.shared.domain.PageResult;
+import id.kopds.kopkokobow.ui.components.LoanApplicationFormDialog;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog.DefaultSlipTab;
@@ -755,6 +756,8 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
             selectMemberForLoan(membershipService.getMemberDetail(selectedMember.id()));
             if (realizeNow) {
                 openLoanThermalDialog(result);
+            } else {
+                openLoanApplicationFormDialog(result);
             }
         } catch (DomainException ex) {
             Notification.show(ex.getMessage(), 6000, Notification.Position.TOP_CENTER)
@@ -788,6 +791,9 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         pendingGrid.addColumn(l -> l.deductions().potonganAdm().formatPlain() + " (" + l.deductions().admPersen() + "%)")
                 .setHeader("Adm Pinj").setTextAlign(ColumnTextAlign.END).setWidth("125px").setFlexGrow(0);
         pendingGrid.addComponentColumn(l -> {
+            Button formBtn = new Button("Formulir PDF", VaadinIcon.FILE_TEXT_O.create(), e -> openLoanApplicationFormDialog(l));
+            formBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
+
             Button editBtn = new Button("Ubah Asuransi", e -> openEditAsuransiDialog(l));
             editBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
 
@@ -799,11 +805,11 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
             tolBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_ERROR, ButtonVariant.LUMO_TERTIARY);
             tolBtn.setEnabled(canApprove());
 
-            HorizontalLayout box = new HorizontalLayout(editBtn, accBtn, tolBtn);
+            HorizontalLayout box = new HorizontalLayout(formBtn, editBtn, accBtn, tolBtn);
             box.setSpacing(false);
             box.getStyle().set("gap", "0.3rem");
             return box;
-        }).setHeader("Aksi").setWidth("290px").setFlexGrow(0);
+        }).setHeader("Aksi").setWidth("405px").setFlexGrow(0);
 
         card.add(h, pendingGrid, pendingPager);
         return card;
@@ -1056,16 +1062,19 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
             Button detailBtn = new Button("Detail", e -> openDetailDialog(l));
             detailBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
 
+            Button formBtn = new Button("Formulir", VaadinIcon.FILE_TEXT_O.create(), e -> openLoanApplicationFormDialog(l));
+            formBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
+
             Button strukBtn = new Button("Struk", VaadinIcon.PRINT.create(), e ->
                     openLoanThermalDialog(l));
             strukBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
             strukBtn.setEnabled(l.status() == LoanStatus.BERJALAN || l.status() == LoanStatus.LUNAS);
 
-            HorizontalLayout acts = new HorizontalLayout(detailBtn, strukBtn);
+            HorizontalLayout acts = new HorizontalLayout(detailBtn, formBtn, strukBtn);
             acts.setSpacing(false);
             acts.getStyle().set("gap", "0.2rem");
             return acts;
-        }).setHeader("Aksi").setWidth("155px").setFlexGrow(0);
+        }).setHeader("Aksi").setWidth("245px").setFlexGrow(0);
 
         card.add(bar, listGrid, listPager);
         return card;
@@ -1106,6 +1115,9 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         );
         d.add(box);
 
+        Button formBtn = new Button("Formulir Permohonan (PDF)", VaadinIcon.FILE_TEXT_O.create(), e ->
+                openLoanApplicationFormDialog(l));
+
         Button strukBtn = new Button("Cetak Struk 80mm", VaadinIcon.PRINT.create(), e ->
                 openLoanThermalDialog(l));
         strukBtn.setEnabled(l.status() == LoanStatus.BERJALAN || l.status() == LoanStatus.LUNAS);
@@ -1120,11 +1132,26 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         });
         loketBtn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
         Button close = new Button("Tutup", e -> d.close());
-        d.getFooter().add(strukBtn, loketBtn, close);
+        d.getFooter().add(formBtn, strukBtn, loketBtn, close);
         d.open();
     }
 
     // ==================== HELPERS ====================
+
+    private void openLoanApplicationFormDialog(LoanApplication loan) {
+        Member member = membershipService.getMemberDetail(loan.memberId());
+        new LoanApplicationFormDialog(
+                loan,
+                member,
+                membershipService,
+                pdfWriter,
+                () -> {
+                    if (selectedMember != null && selectedMember.id().equals(loan.memberId())) {
+                        selectedMember = membershipService.getMemberDetail(loan.memberId());
+                    }
+                }
+        ).open();
+    }
 
     private void openLoanThermalDialog(LoanApplication loan) {
         new ThermalReceiptDialog(

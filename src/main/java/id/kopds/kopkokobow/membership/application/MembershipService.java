@@ -92,10 +92,12 @@ public class MembershipService {
         String upperName = cmd.nama().trim().toUpperCase(Locale.ROOT);
         String cleanPhone = cmd.noHp().trim();
         String cleanAddress = cmd.tempatTinggal().trim();
+        String cleanPekerjaan = cleanOptional(cmd.pekerjaan());
+        String cleanJenisKelamin = cleanOptional(cmd.jenisKelamin());
         int noUrut = cmd.noUrut() > 0 ? cmd.noUrut() : memberRepository.nextNoUrut();
 
         Long memberId = memberRepository.insertMemberWithSavings(
-                cmd.noAnggota(), noUrut, upperName, cleanPhone, cleanAddress, joinDate, cmd.catatan(), initial
+                cmd.noAnggota(), noUrut, upperName, cleanPhone, cleanAddress, cleanPekerjaan, cleanJenisKelamin, joinDate, cmd.catatan(), initial
         );
 
         Money totalDeposit = initial.totalAll();
@@ -152,14 +154,42 @@ public class MembershipService {
 
     @Transactional
     public Member updateProfile(Long memberId, String nama, String noHp, String tempatTinggal, LocalDate tglGabung, String catatan) {
+        Member current = getMemberDetail(memberId);
+        return updateProfile(memberId, nama, noHp, tempatTinggal, current.pekerjaan(), current.jenisKelamin(), tglGabung, catatan);
+    }
+
+    @Transactional
+    public Member updateProfile(Long memberId, String nama, String noHp, String tempatTinggal, String pekerjaan, String jenisKelamin, LocalDate tglGabung, String catatan) {
         getMemberDetail(memberId);
         if (nama == null || nama.trim().length() < 2) {
             throw new DomainException("Nama anggota minimal 2 karakter.");
         }
-        String cleanPhone = (noHp == null || noHp.isBlank()) ? null : noHp.trim();
-        String cleanAddress = (tempatTinggal == null || tempatTinggal.isBlank()) ? null : tempatTinggal.trim();
-        memberRepository.updateProfile(memberId, nama.trim().toUpperCase(Locale.ROOT), cleanPhone, cleanAddress, tglGabung, catatan);
+        String cleanPhone = cleanOptional(noHp);
+        String cleanAddress = cleanOptional(tempatTinggal);
+        String cleanPekerjaan = cleanOptional(pekerjaan);
+        String cleanJenisKelamin = cleanOptional(jenisKelamin);
+        memberRepository.updateProfile(
+                memberId, nama.trim().toUpperCase(Locale.ROOT), cleanPhone, cleanAddress,
+                cleanPekerjaan, cleanJenisKelamin, tglGabung, catatan
+        );
         return getMemberDetail(memberId);
+    }
+
+    @Transactional
+    public Member updateLoanFormProfile(Long memberId, String noHp, String tempatTinggal, String pekerjaan, String jenisKelamin) {
+        getMemberDetail(memberId);
+        memberRepository.updateLoanFormProfile(
+                memberId,
+                cleanOptional(noHp),
+                cleanOptional(tempatTinggal),
+                cleanOptional(pekerjaan),
+                cleanOptional(jenisKelamin)
+        );
+        return getMemberDetail(memberId);
+    }
+
+    private String cleanOptional(String val) {
+        return (val == null || val.isBlank()) ? null : val.trim();
     }
 
     @Transactional
@@ -428,8 +458,29 @@ public class MembershipService {
             Money apjakDauk,
             Money simpananSukarela,
             String cashAccountCode,
-            String catatan
-    ) {}
+            String catatan,
+            String pekerjaan,
+            String jenisKelamin
+    ) {
+        public RegisterMemberCmd(
+                int noAnggota,
+                int noUrut,
+                String nama,
+                String noHp,
+                String tempatTinggal,
+                LocalDate tglGabung,
+                Money simpananPokok,
+                Money simpananWajib,
+                Money apjakDauk,
+                Money simpananSukarela,
+                String cashAccountCode,
+                String catatan
+        ) {
+            this(noAnggota, noUrut, nama, noHp, tempatTinggal, tglGabung,
+                    simpananPokok, simpananWajib, apjakDauk, simpananSukarela,
+                    cashAccountCode, catatan, null, null);
+        }
+    }
 
     public record WithdrawSukarelaCmd(
             Long memberId,

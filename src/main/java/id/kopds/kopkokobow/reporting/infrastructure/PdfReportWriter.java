@@ -35,6 +35,7 @@ import id.kopds.kopkokobow.reporting.domain.BuktiPenerimaanKasRow;
 import id.kopds.kopkokobow.reporting.domain.DaftarPeminjamReport;
 import id.kopds.kopkokobow.reporting.domain.DaftarPeminjamRow;
 import id.kopds.kopkokobow.reporting.domain.KomparadorAgreementData;
+import id.kopds.kopkokobow.reporting.domain.LoanApplicationFormData;
 import id.kopds.kopkokobow.reporting.domain.KontrolHutangRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolIuranRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolWajibRow;
@@ -2225,6 +2226,485 @@ public class PdfReportWriter {
                     0
             );
         }
+    }
+
+    public byte[] exportLoanApplicationForm(LoanApplicationFormData data) {
+        final Font fKopBold = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 12.2f, Color.BLACK);
+        final Font fKop = FontFactory.getFont(FontFactory.HELVETICA, 9.2f, Color.BLACK);
+        final Font fKopUnd = FontFactory.getFont(FontFactory.HELVETICA, 9.2f, Font.UNDERLINE, Color.BLACK);
+        final Font fSec = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9.4f, Color.BLACK);
+        final Font fSecUnd = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9.4f, Font.UNDERLINE, Color.BLACK);
+        final Font fBody = FontFactory.getFont(FontFactory.HELVETICA, 9.0f, Color.BLACK);
+        final Font fBodyBold = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9.0f, Color.BLACK);
+        final Font fSigName = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9.0f, Color.BLACK);
+        final Font fPageNum = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8.8f, Color.BLACK);
+
+        String kotaTtd = safeStr(data.kotaTtd()).isBlank()
+                ? LoanApplicationFormData.DEFAULT_KOTA : data.kotaTtd().trim();
+        String namaSekretaris = safeStr(data.namaSekretaris()).isBlank()
+                ? LoanApplicationFormData.DEFAULT_SEKRETARIS : data.namaSekretaris().trim();
+        String namaKetua = safeStr(data.namaKetua()).isBlank()
+                ? LoanApplicationFormData.DEFAULT_KETUA : data.namaKetua().trim();
+        String namaPemohon = safeStr(data.nama()).trim();
+        Money jumlah = data.jumlahPinjaman() == null ? Money.ZERO : data.jumlahPinjaman();
+        int tenor = Math.max(1, data.jangkaWaktuBulan());
+
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document doc = new Document(PageSize.A4, 42f, 42f, 24f, 34f);
+            PdfWriter writer = PdfWriter.getInstance(doc, out);
+            writer.setPageEvent(new PdfPageEventHelper() {
+                @Override
+                public void onEndPage(PdfWriter w, Document d) {
+                    ColumnText.showTextAligned(
+                            w.getDirectContent(),
+                            Element.ALIGN_RIGHT,
+                            new Phrase("Halaman " + w.getPageNumber(), fPageNum),
+                            d.right(),
+                            d.bottom() - 14f,
+                            0
+                    );
+                }
+            });
+            doc.open();
+
+            // ==================== PAGE 1 ====================
+            // 1. Official DHS Letterhead (matches printed form photo)
+            PdfPTable kop = new PdfPTable(new float[]{1.85f, 8.15f});
+            kop.setWidthPercentage(100);
+            kop.setSpacingAfter(2f);
+
+            PdfPCell logoCell = new PdfPCell();
+            logoCell.setBorder(Rectangle.NO_BORDER);
+            logoCell.setHorizontalAlignment(Element.ALIGN_CENTER);
+            logoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+            logoCell.setPadding(2f);
+            try (InputStream in = PdfReportWriter.class.getResourceAsStream("/META-INF/resources/images/koperasi-dhs-logo.png")) {
+                if (in != null) {
+                    Image img = Image.getInstance(in.readAllBytes());
+                    img.scaleToFit(58f, 58f);
+                    img.setAlignment(Element.ALIGN_CENTER);
+                    logoCell.addElement(img);
+                }
+            }
+            kop.addCell(logoCell);
+
+            PdfPCell infoCell = new PdfPCell();
+            infoCell.setBorder(Rectangle.NO_BORDER);
+            infoCell.setHorizontalAlignment(Element.ALIGN_CENTER);
+            infoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+            infoCell.setPaddingLeft(4f);
+            infoCell.setPaddingRight(4f);
+
+            Paragraph k1 = new Paragraph("Koperasi Simpan Pinjam Dana Hidup Sejahtera", fKopBold);
+            k1.setAlignment(Element.ALIGN_CENTER);
+            k1.setLeading(14.5f);
+            Paragraph k2 = new Paragraph("Jalan Yos Sudarso No.25 RT/RW.17/05", fKop);
+            k2.setAlignment(Element.ALIGN_CENTER);
+            k2.setLeading(12f);
+            Paragraph k3 = new Paragraph("Kel. Seketeng Balai Banjar Suka Duka Sumbawa", fKopUnd);
+            k3.setAlignment(Element.ALIGN_CENTER);
+            k3.setLeading(12f);
+            Paragraph k4 = new Paragraph("Akta Pendirian KSP DHS. No.132, 30 Maret 2022", fKop);
+            k4.setAlignment(Element.ALIGN_CENTER);
+            k4.setLeading(12f);
+            Paragraph k5 = new Paragraph("Badan Hukum No. AHU-0017042. AH.01.29,01-04-2022", fKop);
+            k5.setAlignment(Element.ALIGN_CENTER);
+            k5.setLeading(12f);
+            Paragraph k6 = new Paragraph("NPWP Badan No. 63.931.691.8-913.000", fKop);
+            k6.setAlignment(Element.ALIGN_CENTER);
+            k6.setLeading(12f);
+
+            infoCell.addElement(k1);
+            infoCell.addElement(k2);
+            infoCell.addElement(k3);
+            infoCell.addElement(k4);
+            infoCell.addElement(k5);
+            infoCell.addElement(k6);
+            kop.addCell(infoCell);
+            doc.add(kop);
+
+            PdfPTable rule = new PdfPTable(1);
+            rule.setWidthPercentage(100);
+            rule.setSpacingAfter(10f);
+            PdfPCell rc = new PdfPCell(new Phrase(""));
+            rc.setBorder(Rectangle.BOTTOM);
+            rc.setBorderWidthBottom(1.4f);
+            rc.setBorderColorBottom(Color.BLACK);
+            rc.setFixedHeight(2f);
+            rule.addCell(rc);
+            doc.add(rule);
+
+            // 2. Section I Heading
+            addLoanFormSectionHeading(doc, "I.", "Permohonan Daftar Pinjaman Uang / Membeli Barang Atas Nama Di Bawah Ini:", fSec, fSec, 6f);
+
+            // 3. 12 Numbered Form Fields with dotted fill-in lines
+            PdfPTable fieldsTbl = new PdfPTable(new float[]{0.55f, 3.05f, 0.25f, 6.15f});
+            fieldsTbl.setWidthPercentage(96);
+            fieldsTbl.setHorizontalAlignment(Element.ALIGN_CENTER);
+            fieldsTbl.setSpacingAfter(10f);
+
+            String jumlahStr = jumlah.isPositive() ? "Rp. " + jumlah.formatPlain() + ",-" : "";
+            String tenorStr = tenor + " Bulan (" + tenor + " X)";
+            String tglPermStr = data.tanggalPermohonan() == null ? "" : formatTanggalIndonesia(data.tanggalPermohonan());
+            String mulaiStr = data.mulaiMembayarAngsuran() == null ? "" : formatTanggalIndonesia(data.mulaiMembayarAngsuran());
+            String jatuhStr = data.jatuhTempo() == null ? "" : formatTanggalIndonesia(data.jatuhTempo());
+
+            addLoanFormFieldRow(fieldsTbl, "1.", "Nama", safeStr(data.nama()).trim(), fBody);
+            addLoanFormFieldRow(fieldsTbl, "2.", "Alamat", safeStr(data.alamat()).trim(), fBody);
+            addLoanFormFieldRow(fieldsTbl, "3.", "Pekerjaan", safeStr(data.pekerjaan()).trim(), fBody);
+            addLoanFormFieldRow(fieldsTbl, "4.", "Jenis Kelamin", safeStr(data.jenisKelamin()).trim(), fBody);
+            addLoanFormFieldRow(fieldsTbl, "5.", "No. Telp / HP", safeStr(data.noTelpHp()).trim(), fBody);
+            addLoanFormFieldRow(fieldsTbl, "6.", "No. Urut Kartu Anggota", safeStr(data.noUrutKartuAnggota()).trim(), fBody);
+            addLoanFormFieldRow(fieldsTbl, "7.", "No. Urut Daftar Pinjam", safeStr(data.noUrutDaftarPinjam()).trim(), fBody);
+            addLoanFormFieldRow(fieldsTbl, "8.", "Tanggal Permohonan Pinj", tglPermStr, fBody);
+            addLoanFormFieldRow(fieldsTbl, "9.", "Jumlah Pinjaman", jumlahStr, fBody);
+            addLoanFormFieldRow(fieldsTbl, "10.", "Jangka Waktu Pinjaman", tenorStr, fBody);
+            addLoanFormFieldRow(fieldsTbl, "11.", "Mulai Membayar Angsuran", mulaiStr, fBody);
+            addLoanFormFieldRow(fieldsTbl, "12.", "Jatuh Tempo", jatuhStr, fBody);
+            doc.add(fieldsTbl);
+
+            // 4. Section II Heading + Clauses 1–7
+            addLoanFormSectionHeading(doc, "II.", "Syarat Perjanjian Pinjaman Uang / Membeli Barang:", fSec, fSecUnd, 8f);
+
+            PdfPTable sec2P1 = new PdfPTable(new float[]{0.55f, 9.45f});
+            sec2P1.setWidthPercentage(94);
+            sec2P1.setHorizontalAlignment(Element.ALIGN_CENTER);
+
+            addLoanFormClauseRow(sec2P1, "1.", phrase(
+                    new Chunk("Sanggup membayar angsuran pokok pinjaman + jasa/bunga dan kewajiban lainnya seperti Simpanan Wajib dengan Asuransi Perlindungan Jiwa Anggota Koperasi (APJAK) setiap bulan sampai lunas sesuai permohonan perjanjian pinjaman.", fBody)
+            ), fBody, 6.5f);
+
+            addLoanFormClauseRow(sec2P1, "2.", phrase(
+                    new Chunk("Apabila pada bulan-bulan pembayaran berjalan, belum bisa membayar angsuran pokok pinjaman, ", fBody),
+                    new Chunk("\"jasa / Bunga tetap dibayar\"", fBodyBold),
+                    new Chunk(", maka masa perjanjian jatuh tempo otomatis bertambah.", fBody)
+            ), fBody, 6.5f);
+
+            addLoanFormClauseRow(sec2P1, "3.", phrase(
+                    new Chunk("Bagi anggota koperasi yang ada pinjaman, pembayaran angsuran pokok pinjaman + jasa/bunga ", fBody),
+                    new Chunk("belum mencapai \u00BD (setengah) dari jangka waktu perjanjian", fBodyBold),
+                    new Chunk(", apabila mau melunaskan sisa pokok pinjaman, ", fBody),
+                    new Chunk("tetap membayar jasa / bunga sampai mencapai \u00BD (setengah).", fBodyBold)
+            ), fBody, 6.5f);
+
+            addLoanFormClauseRow(sec2P1, "4.", phrase(
+                    new Chunk("Bagi anggota koperasi yang ada pinjaman, pembayaran angsuran pokok pinjaman + jasa/bunga ", fBody),
+                    new Chunk("sudah mencapai \u00BD (setengah) atau lebih", fBodyBold),
+                    new Chunk(" dari jangka waktu perjanjian, apabila mau melunaskan sisa pokok pinjaman, ", fBody),
+                    new Chunk("bisa membayar jasa /bunga 1 (satu) bulan.", fBodyBold)
+            ), fBody, 6.5f);
+
+            addLoanFormClauseRow(sec2P1, "5.", phrase(
+                    new Chunk("Bagi anggota koperasi yang masih ada pinjaman, pembayaran angsuran pokok pinjaman + jasa/bunga belum dan/atau sudah mencapai \u00BD (setengah) dari perjanjian, bisa mengajukan permohonan permintaan daftar pinjaman dengan syarat:", fBody)
+            ), fBody, 2.5f);
+
+            // Sub-clauses 5.a - 5.d
+            PdfPTable sub5 = new PdfPTable(new float[]{0.45f, 9.55f});
+            sub5.setWidthPercentage(100);
+            addLoanFormClauseRow(sub5, "a.", phrase(new Chunk("Mengutamakan lebih dulu, bagi anggota yang belum pernah meminjam", fBody)), fBody, 1.5f);
+            addLoanFormClauseRow(sub5, "b.", phrase(new Chunk("Mendahulukan bagi anggota-anggota, yang sudah lunas pinjamannya.", fBody)), fBody, 1.5f);
+            addLoanFormClauseRow(sub5, "c.", phrase(new Chunk("Ada uang tunai pada saldo kas dan atau bisa diambilkan dari cadangan rekening koperasi pada bank BRI", fBody)), fBody, 1.5f);
+            addLoanFormClauseRow(sub5, "d.", phrase(new Chunk("Pengurus menganalisa kelayakan pemberian pinjaman berdasarkan rekam jejak / track record baru bisa dicairkan oleh bendahara Koperasi Dana Hidup Sejahtera.", fBody)), fBody, 1.5f);
+            addLoanFormNestedTableRow(sec2P1, sub5, 6.5f);
+
+            addLoanFormClauseRow(sec2P1, "6.", phrase(
+                    new Chunk("Pinjaman ", fBody),
+                    new Chunk("'tidak pakai jaminan'", fBodyBold),
+                    new Chunk(" dengan bunga/jasa 1,5% per bulan dari jumlah Rp.1.000.000,- s/d Rp.10.000.000,- diangsur selama 10 X, 16 X, 20 X, 25 X, atau 36 X.", fBody)
+            ), fBody, 6.5f);
+
+            addLoanFormClauseRow(sec2P1, "7.", phrase(
+                    new Chunk("Pinjaman ", fBody),
+                    new Chunk("'Harus Pakai Jaminan'", fBodyBold),
+                    new Chunk(" dengan bunga/jasa 1,5% per bulan dari jumlah Rp.10.100.000,- s/d Rp.200.000.000,- diangsur selama 10 X, 16 X, 20 X, 25 X, 36 X, 40 X.", fBody)
+            ), fBody, 4f);
+
+            doc.add(sec2P1);
+
+            // ==================== PAGE 2 ====================
+            doc.newPage();
+
+            PdfPTable sec2P2 = new PdfPTable(new float[]{0.55f, 9.45f});
+            sec2P2.setWidthPercentage(94);
+            sec2P2.setHorizontalAlignment(Element.ALIGN_CENTER);
+            sec2P2.setSpacingBefore(6f);
+
+            addLoanFormClauseRow(sec2P2, "8.", phrase(
+                    new Chunk("Pinjaman sementara ", fBody),
+                    new Chunk("\"Tetap Pakai Jaminan, Tanpa Ada Potongan Lain-lain.\"", fBodyBold),
+                    new Chunk(" Dengan perincian di bawah ini:", fBody)
+            ), fBody, 2.5f);
+
+            PdfPTable sub8 = new PdfPTable(new float[]{0.45f, 9.55f});
+            sub8.setWidthPercentage(100);
+            addLoanFormClauseRow(sub8, "a.", phrase(new Chunk("Pinjaman jangka waktu 1 (satu) bulan dikenakan jasa / bunga 3%", fBody)), fBody, 1.5f);
+            addLoanFormClauseRow(sub8, "b.", phrase(new Chunk("Pinjaman jangka waktu 2 (dua) bulan dikenakan jasa / bunga 6%", fBody)), fBody, 1.5f);
+            addLoanFormClauseRow(sub8, "c.", phrase(new Chunk("Pinjaman jangka waktu 3 (tiga) bulan dikenakan jasa / bunga 9%", fBody)), fBody, 4.5f);
+            addLoanFormNestedTableRow(sec2P2, sub8, 3.0f);
+
+            addLoanFormClauseRow(sec2P2, "", phrase(
+                    new Chunk("Dari jumlah Rp.10.000.000,- s/d Rp.50.000.000,- dan terbayar lunas pokok pinjaman + jasa/bunga sesuai perjanjian pinjaman poin huruf a, b, dan c.", fBody)
+            ), fBody, 7.5f);
+
+            addLoanFormClauseRow(sec2P2, "9.", phrase(
+                    new Chunk("Pembayaran angsuran pokok pinjaman + jasa/bunga + simpanan wajib dan asuransi perlindungan jiwa anggota koperasi (APJAK) dari tanggal 1 (satu) dan paling lambat tanggal 31 (tiga puluh satu) setiap bulan dan seterusnya kepada bendahara Koperasi Dana Hidup Sejahtera disetor oleh anggota koperasi masing-masing dan atau bisa juga dititipkan kepada pengurus Koperasi Dana Hidup Sejahtera.", fBody)
+            ), fBody, 10f);
+
+            doc.add(sec2P2);
+
+            // Section III Heading + Clauses 1–6
+            addLoanFormSectionHeading(doc, "III.", "Sanksi Bagi Anggota Koperasi Yang Tidak Membayar Pinjaman dan Kewajiban lainnya", fSec, fSec, 6f);
+
+            PdfPTable sec3 = new PdfPTable(new float[]{0.55f, 9.45f});
+            sec3.setWidthPercentage(94);
+            sec3.setHorizontalAlignment(Element.ALIGN_CENTER);
+
+            addLoanFormClauseRow(sec3, "1.", phrase(
+                    new Chunk("Bagi anggota koperasi yang ada tunggakan 1 (satu) bulan akan ditagih oleh pengurus atau juru tagih ke rumah dan yang bersangkutan membayar dan diberikan buktinya.", fBody)
+            ), fBody, 6.5f);
+
+            addLoanFormClauseRow(sec3, "2.", phrase(
+                    new Chunk("Bagi anggota koperasi yang tunggakannya 2 (dua) s/d 4 (empat) bulan akan diberikan 'Surat Pemberitahuan Pengakuan Utang' (SPPU) ke 1 (satu) segera dibayar.", fBody)
+            ), fBody, 6.5f);
+
+            addLoanFormClauseRow(sec3, "3.", phrase(
+                    new Chunk("Bagi anggota koperasi yang tunggakannya 5 (lima) s/d 7 (tujuh) bulan akan diberikan 'Surat Peringatan Pengakuan Utang' (SPPU) ke 2 (dua) secepatnya dibayar.", fBody)
+            ), fBody, 6.5f);
+
+            addLoanFormClauseRow(sec3, "4.", phrase(
+                    new Chunk("Bagi anggota koperasi yang tunggakannya 8 (delapan) s/d 10 (sepuluh) bulan akan diberikan 'Surat Teguran Pengakuan Utang' (STPU) ke 3 (tiga) hari ini dibayar.", fBody)
+            ), fBody, 6.5f);
+
+            addLoanFormClauseRow(sec3, "5.", phrase(
+                    new Chunk("Bagi anggota koperasi yang tunggakannya 11 (sebelas) s/d 12 (dua belas) bulan akan diberikan Surat Paksa Pengakuan Utang (SPPU) ke 4 (empat) tetap menjadi anggota koperasi atau keluar dari anggota Koperasi Dana Hidup Sejahtera dengan batas waktu 7 (tujuh) hari.", fBody)
+            ), fBody, 6.5f);
+
+            addLoanFormClauseRow(sec3, "6.", phrase(
+                    new Chunk("Bagi anggota koperasi yang sudah menerima Surat Paksa dengan batas waktu 7 (tujuh) hari belum juga membayar tunggakannya s/d 12 (dua belas) bulan 7 hari dikeluarkan dari anggota Koperasi Dana Hidup Sejahtera ", fBody),
+                    new Chunk("'setelah melunasi utang-utangnya'", fBodyBold),
+                    new Chunk(" dengan kompensasi dari sahamnya, jika masih kurang ditambah lagi oleh yang bersangkutan, dan jika jumlah sahamnya melebihi utangnya, sisanya akan dikembalikan.", fBody)
+            ), fBody, 9f);
+
+            doc.add(sec3);
+
+            Paragraph closing = new Paragraph(
+                    "Demikian sanksi bagi anggota Koperasi Dana Hidup Sejahtera agar mengerti hak dan kewajibannya bagi anggota koperasi lainnya.",
+                    fBody
+            );
+            closing.setLeading(12.5f);
+            closing.setIndentationLeft(16f);
+            closing.setIndentationRight(12f);
+            closing.setSpacingAfter(18f);
+            doc.add(closing);
+
+            // 2x2 Signature Block
+            String dateBlank = ".......................................";
+            String amtBlank = ".................................";
+            String sigDate = data.prefillApprovalBlanks() && data.tanggalPermohonan() != null
+                    ? formatTanggalIndonesia(data.tanggalPermohonan())
+                    : dateBlank;
+            String sigAmt = data.prefillApprovalBlanks() && jumlah.isPositive()
+                    ? jumlah.formatPlain() + ",-"
+                    : amtBlank;
+
+            PdfPTable sigTbl = new PdfPTable(new float[]{6.0f, 4.0f});
+            sigTbl.setWidthPercentage(94);
+            sigTbl.setHorizontalAlignment(Element.ALIGN_CENTER);
+
+            // Row 1 Left: Sekretaris
+            PdfPCell sLeft1 = new PdfPCell();
+            sLeft1.setBorder(Rectangle.NO_BORDER);
+            sLeft1.setPadding(0f);
+            sLeft1.setPaddingRight(10f);
+            sLeft1.setPaddingBottom(16f);
+            Paragraph sl1a = new Paragraph(kotaTtd + ", " + sigDate, fBody);
+            sl1a.setLeading(12.5f);
+            Paragraph sl1b = new Paragraph("Diberikan Pinjaman", fBody);
+            sl1b.setLeading(12.5f);
+            Paragraph sl1c = new Paragraph("Oleh Sekretaris Koperasi Dana Hidup Sejahtera Rp. " + sigAmt, fBody);
+            sl1c.setLeading(12.5f);
+            sl1c.setSpacingAfter(34f);
+            Paragraph sl1n = new Paragraph(namaSekretaris, fSigName);
+            sl1n.setIndentationLeft(30f);
+            sLeft1.addElement(sl1a);
+            sLeft1.addElement(sl1b);
+            sLeft1.addElement(sl1c);
+            sLeft1.addElement(sl1n);
+            sigTbl.addCell(sLeft1);
+
+            // Row 1 Right: Pemohon
+            PdfPCell sRight1 = new PdfPCell();
+            sRight1.setBorder(Rectangle.NO_BORDER);
+            sRight1.setPadding(0f);
+            sRight1.setPaddingTop(12f);
+            sRight1.setPaddingBottom(16f);
+            Paragraph sr1a = new Paragraph("Pemohon", fBody);
+            sr1a.setAlignment(Element.ALIGN_CENTER);
+            sr1a.setLeading(12.5f);
+            sr1a.setSpacingAfter(46f);
+            Paragraph sr1d = new Paragraph("..........................................", fBody);
+            sr1d.setAlignment(Element.ALIGN_CENTER);
+            sr1d.setLeading(10f);
+            sRight1.addElement(sr1a);
+            sRight1.addElement(sr1d);
+            if (data.prefillApprovalBlanks() && !namaPemohon.isBlank()) {
+                Paragraph sr1n = new Paragraph(namaPemohon, fSigName);
+                sr1n.setAlignment(Element.ALIGN_CENTER);
+                sr1n.setLeading(11.5f);
+                sRight1.addElement(sr1n);
+            }
+            sigTbl.addCell(sRight1);
+
+            // Row 2 Left: Ketua
+            PdfPCell sLeft2 = new PdfPCell();
+            sLeft2.setBorder(Rectangle.NO_BORDER);
+            sLeft2.setPadding(0f);
+            sLeft2.setPaddingRight(10f);
+            sLeft2.setPaddingTop(6f);
+            Paragraph sl2a = new Paragraph(kotaTtd + ", " + sigDate, fBody);
+            sl2a.setLeading(12.5f);
+            Paragraph sl2b = new Paragraph("Disetujui Pinjaman oleh", fBody);
+            sl2b.setLeading(12.5f);
+            Paragraph sl2c = new Paragraph("Ketua Koperasi Dana Hidup Sejahtera Rp. " + sigAmt, fBody);
+            sl2c.setLeading(12.5f);
+            sl2c.setSpacingAfter(34f);
+            Paragraph sl2n = new Paragraph(namaKetua, fSigName);
+            sl2n.setIndentationLeft(30f);
+            sLeft2.addElement(sl2a);
+            sLeft2.addElement(sl2b);
+            sLeft2.addElement(sl2c);
+            sLeft2.addElement(sl2n);
+            sigTbl.addCell(sLeft2);
+
+            // Row 2 Right: Mengetahui
+            PdfPCell sRight2 = new PdfPCell();
+            sRight2.setBorder(Rectangle.NO_BORDER);
+            sRight2.setPadding(0f);
+            sRight2.setPaddingTop(18f);
+            Paragraph sr2a = new Paragraph("Mengetahui", fBody);
+            sr2a.setAlignment(Element.ALIGN_CENTER);
+            sr2a.setLeading(12.5f);
+            Paragraph sr2b = new Paragraph("Suami / Istri / Anak", fBody);
+            sr2b.setAlignment(Element.ALIGN_CENTER);
+            sr2b.setLeading(12.5f);
+            sr2b.setSpacingAfter(44f);
+            Paragraph sr2d = new Paragraph("..........................................", fBody);
+            sr2d.setAlignment(Element.ALIGN_CENTER);
+            sr2d.setLeading(10f);
+            sRight2.addElement(sr2a);
+            sRight2.addElement(sr2b);
+            sRight2.addElement(sr2d);
+            sigTbl.addCell(sRight2);
+
+            doc.add(sigTbl);
+
+            doc.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new DomainException("Gagal membuat PDF Formulir Permohonan Pinjaman: " + e.getMessage());
+        }
+    }
+
+    private void addLoanFormSectionHeading(Document doc, String roman, String title, Font fRoman, Font fTitle, float spacingAfter) throws Exception {
+        PdfPTable t = new PdfPTable(new float[]{0.65f, 9.35f});
+        t.setWidthPercentage(100);
+        t.setSpacingAfter(spacingAfter);
+
+        PdfPCell c1 = new PdfPCell(new Phrase(roman, fRoman));
+        c1.setBorder(Rectangle.NO_BORDER);
+        c1.setPadding(0f);
+        t.addCell(c1);
+
+        PdfPCell c2 = new PdfPCell(new Phrase(title, fTitle));
+        c2.setBorder(Rectangle.NO_BORDER);
+        c2.setPadding(0f);
+        t.addCell(c2);
+
+        doc.add(t);
+    }
+
+    private void addLoanFormFieldRow(PdfPTable tbl, String num, String label, String value, Font font) {
+        PdfPCell cNum = new PdfPCell(new Phrase(num, font));
+        cNum.setBorder(Rectangle.NO_BORDER);
+        cNum.setPadding(1.5f);
+        cNum.setVerticalAlignment(Element.ALIGN_BOTTOM);
+        tbl.addCell(cNum);
+
+        PdfPCell cLbl = new PdfPCell(new Phrase(label, font));
+        cLbl.setBorder(Rectangle.NO_BORDER);
+        cLbl.setPadding(1.5f);
+        cLbl.setVerticalAlignment(Element.ALIGN_BOTTOM);
+        tbl.addCell(cLbl);
+
+        PdfPCell cCol = new PdfPCell(new Phrase(":", font));
+        cCol.setBorder(Rectangle.NO_BORDER);
+        cCol.setPadding(1.5f);
+        cCol.setHorizontalAlignment(Element.ALIGN_CENTER);
+        cCol.setVerticalAlignment(Element.ALIGN_BOTTOM);
+        tbl.addCell(cCol);
+
+        DottedLineSeparator dots = new DottedLineSeparator();
+        dots.setGap(1.9f);
+        dots.setLineWidth(0.55f);
+        dots.setLineColor(Color.BLACK);
+        dots.setOffset(-1f);
+
+        Paragraph pVal = new Paragraph();
+        pVal.setLeading(12.2f);
+        if (value != null && !value.isBlank()) {
+            pVal.add(new Chunk(value + " ", font));
+        }
+        pVal.add(new Chunk(dots));
+
+        PdfPCell cVal = new PdfPCell();
+        cVal.setBorder(Rectangle.NO_BORDER);
+        cVal.setPadding(1.5f);
+        cVal.setPaddingLeft(3f);
+        cVal.setVerticalAlignment(Element.ALIGN_BOTTOM);
+        cVal.addElement(pVal);
+        tbl.addCell(cVal);
+    }
+
+    private void addLoanFormClauseRow(PdfPTable tbl, String num, Phrase content, Font numFont, float padBottom) {
+        PdfPCell cNum = new PdfPCell(new Phrase(num, numFont));
+        cNum.setBorder(Rectangle.NO_BORDER);
+        cNum.setPadding(0f);
+        cNum.setPaddingBottom(padBottom);
+        cNum.setVerticalAlignment(Element.ALIGN_TOP);
+        tbl.addCell(cNum);
+
+        Paragraph p = new Paragraph(content);
+        p.setLeading(12.5f);
+        p.setAlignment(Element.ALIGN_JUSTIFIED);
+
+        PdfPCell cTxt = new PdfPCell();
+        cTxt.setBorder(Rectangle.NO_BORDER);
+        cTxt.setPadding(0f);
+        cTxt.setPaddingBottom(padBottom);
+        cTxt.setVerticalAlignment(Element.ALIGN_TOP);
+        cTxt.addElement(p);
+        tbl.addCell(cTxt);
+    }
+
+    private void addLoanFormNestedTableRow(PdfPTable parent, PdfPTable nested, float padBottom) {
+        PdfPCell empty = new PdfPCell(new Phrase(""));
+        empty.setBorder(Rectangle.NO_BORDER);
+        empty.setPadding(0f);
+        parent.addCell(empty);
+
+        PdfPCell nestCell = new PdfPCell(nested);
+        nestCell.setBorder(Rectangle.NO_BORDER);
+        nestCell.setPadding(0f);
+        nestCell.setPaddingBottom(padBottom);
+        parent.addCell(nestCell);
+    }
+
+    private static Phrase phrase(Chunk... chunks) {
+        Phrase p = new Phrase();
+        for (Chunk c : chunks) {
+            p.add(c);
+        }
+        return p;
     }
 
     public byte[] exportKomparadorAgreement(KomparadorAgreementData data) {
