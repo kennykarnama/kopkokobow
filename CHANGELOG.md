@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.7.0](https://github.com/kennykarnama/kopkokobow/compare/v1.6.2...v1.7.0) (2026-12-30)
+
+### Features
+
+* **pinjaman:** add printable 2-page A4 loan application form PDF and member occupation/gender fields ([7f02a25](https://github.com/kennykarnama/kopkokobow/commit/7f02a256cc998e05b1b6c29c3127f8215deb1231))
+
 ## [1.6.2](https://github.com/kennykarnama/kopkokobow/compare/v1.6.1...v1.6.2) (2026-12-30)
 
 ### Bug Fixes
