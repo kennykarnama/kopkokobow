@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.7.1](https://github.com/kennykarnama/kopkokobow/compare/v1.7.0...v1.7.1) (2026-12-30)
+
+### Bug Fixes
+
+* **pinjaman:** show download notification and remove dotted lines on prefilled loan form fields ([484350b](https://github.com/kennykarnama/kopkokobow/commit/484350b2f3906eef2ed890796d040d3d60194e98))
+
 ## [1.7.0](https://github.com/kennykarnama/kopkokobow/compare/v1.6.2...v1.7.0) (2026-12-30)
 
 ### Features
