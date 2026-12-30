@@ -88,19 +88,11 @@ public class ThermalReceiptDialog extends Dialog {
         Checkbox allItemsCb = new Checkbox("Tampilkan lengkap 11 item (MODEL: KM)");
         allItemsCb.setValue(cfg.showAll11Items());
 
-        Image kmLogo = new Image("images/koperasi-dhs-logo.png", "Logo Koperasi Dana Hidup Sejahtera");
-        kmLogo.getStyle()
-                .set("width", "56px")
-                .set("height", "56px")
-                .set("object-fit", "contain")
-                .set("display", "block")
-                .set("margin", "0 auto 0.45rem auto");
-
         Pre kmHeaderPre = createMonoPre();
         Div kmSigStampBlock = buildKmSignatureStampOverlay();
         Pre kmFooterPre = createMonoPre();
 
-        Div kmPreviewPaper = createPaperCard(kmLogo, kmHeaderPre, kmSigStampBlock, kmFooterPre);
+        Div kmPreviewPaper = createPaperCard(kmHeaderPre, kmSigStampBlock, kmFooterPre);
 
         Runnable refreshKmPreview = () -> {
             boolean showAll = Boolean.TRUE.equals(allItemsCb.getValue());

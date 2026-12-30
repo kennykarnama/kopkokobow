@@ -162,10 +162,6 @@ public class EscPosReceiptFormatter {
 
     private void writeCopyBytes(ByteArrayOutputStream out, ThermalReceiptData data, int copyNumber, boolean showAll11Items) {
         write(out, CMD_ALIGN_CENTER);
-        byte[] logo = getLogoEscPosBytes();
-        if (logo.length > 0) {
-            write(out, logo);
-        }
         write(out, CMD_BOLD_ON);
         writeln(out, "KOPERASI SIMPAN PINJAM DANA HIDUP SEJAHTERA");
         write(out, CMD_BOLD_OFF);
@@ -333,7 +329,6 @@ public class EscPosReceiptFormatter {
         write(out, CMD_ALIGN_LEFT);
         writeln(out, kvLine("Tanggal Pembayaran", formatDate(data.tglPembayaran())));
         writeln(out, kvLine("Tanggal Pembukuan ", formatDate(data.tglPembukuan())));
-        writeln(out, kvLine("Paraf             ", "_______________"));
         if (data.noPk() != null && !data.noPk().isBlank()) {
             writeln(out, kvLine("No. PK            ", sanitize(data.noPk())));
         }
@@ -404,7 +399,6 @@ public class EscPosReceiptFormatter {
         sb.append(LINE_DASH).append('\n');
         sb.append(kvLine("Tanggal Pembayaran", formatDate(data.tglPembayaran()))).append('\n');
         sb.append(kvLine("Tanggal Pembukuan ", formatDate(data.tglPembukuan()))).append('\n');
-        sb.append(kvLine("Paraf             ", "_______________")).append('\n');
         if (data.noPk() != null && !data.noPk().isBlank()) {
             sb.append(kvLine("No. PK            ", sanitize(data.noPk()))).append('\n');
         }

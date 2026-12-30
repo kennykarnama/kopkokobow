@@ -122,7 +122,7 @@ class ThermalReceiptTest {
     }
 
     @Test
-    void escPosIncludesCenteredRasterLogoHeaderPerCopy() {
+    void escPosOmitsTopLogoOnModelKmAndIncludesLogoOnTestPage() {
         ThermalReceiptData receipt = new ThermalReceiptData(
                 "19 / BEND. / X / 2026",
                 LocalDate.of(2026, 10, 1),
@@ -153,56 +153,23 @@ class ThermalReceiptTest {
         byte[] raw = formatter.formatBytes(receipt, 2, true, true);
 
         byte[] logoHeader = {0x1D, 0x76, 0x30, 0x00, 20, 0x00, (byte) 160, 0x00};
-        int count = 0;
-        int firstLogoIdx = -1;
-        for (int i = 0; i <= raw.length - logoHeader.length; i++) {
-            boolean match = true;
-            for (int j = 0; j < logoHeader.length; j++) {
-                if (raw[i + j] != logoHeader[j]) {
-                    match = false;
-                    break;
-                }
-            }
-            if (match) {
-                count++;
-                if (firstLogoIdx < 0) firstLogoIdx = i;
-            }
-        }
-        assertEquals(2, count, "Expected one GS v 0 raster logo header per copy");
+        assertEquals(0, countSequence(raw, logoHeader),
+                "MODEL: KM must NOT print top 160x160 header logo");
 
-        String headerText = "KOPERASI SIMPAN PINJAM DANA HIDUP SEJAHTERA";
-        String rawStr = new String(raw, StandardCharsets.US_ASCII);
-        int firstHeaderTextIdx = rawStr.indexOf(headerText);
-        assertTrue(firstLogoIdx > 0 && firstLogoIdx < firstHeaderTextIdx,
-                "Raster logo must appear before the organization title");
+        byte[] testPage = formatter.formatTestPageBytes("IWARE XH-80UL", true);
+        int testLogoIdx = indexOfSequence(testPage, logoHeader, 0);
+        assertTrue(testLogoIdx >= 0, "Test page must include the GS v 0 raster logo header");
 
-        int payloadStart = firstLogoIdx + logoHeader.length;
+        int payloadStart = testLogoIdx + logoHeader.length;
         int payloadLen = 20 * 160;
         boolean hasBlackDot = false;
         boolean hasWhiteSpace = false;
         for (int i = payloadStart; i < payloadStart + payloadLen; i++) {
-            int val = raw[i] & 0xFF;
+            int val = testPage[i] & 0xFF;
             if (val != 0x00) hasBlackDot = true;
             if (val != 0xFF) hasWhiteSpace = true;
         }
         assertTrue(hasBlackDot && hasWhiteSpace, "Raster logo payload must contain both black dots and white space");
-
-        byte[] testPage = formatter.formatTestPageBytes("IWARE XH-80UL", true);
-        boolean foundInTestPage = false;
-        for (int i = 0; i <= testPage.length - logoHeader.length; i++) {
-            boolean match = true;
-            for (int j = 0; j < logoHeader.length; j++) {
-                if (testPage[i + j] != logoHeader[j]) {
-                    match = false;
-                    break;
-                }
-            }
-            if (match) {
-                foundInTestPage = true;
-                break;
-            }
-        }
-        assertTrue(foundInTestPage, "Test page must include the GS v 0 raster logo header");
     }
 
     @Test
@@ -288,6 +255,7 @@ class ThermalReceiptTest {
         assertTrue(preview.contains("BUKTI PENGELUARAN UANG KAS"));
         assertTrue(preview.contains("MODEL : KK"));
         assertTrue(preview.contains("001 / BEND. / X / 2026"));
+        assertFalse(preview.contains("Paraf"), "MODEL: KK preview must NOT contain Paraf header line");
         assertTrue(preview.contains("1. Diberikan Pinjaman Uang/Membeli Barang"));
         assertTrue(preview.contains("2. Banyaknya Uang: Rp. 5.000.000"));
         assertTrue(preview.contains("Lima Juta Rupiah"));
@@ -313,6 +281,7 @@ class ThermalReceiptTest {
 
         byte[] raw = formatter.formatDisbursementBytes(kk, 5, true);
         String rawStr = new String(raw, StandardCharsets.US_ASCII);
+        assertFalse(rawStr.contains("Paraf"), "MODEL: KK ESC/POS bytes must NOT contain Paraf header line");
         assertTrue(rawStr.contains("LEMBAR 1: PENERIMA"));
         assertTrue(rawStr.contains("LEMBAR 2: BENDAHARA"));
         assertTrue(rawStr.contains("LEMBAR 3: SEKRETARIS"));

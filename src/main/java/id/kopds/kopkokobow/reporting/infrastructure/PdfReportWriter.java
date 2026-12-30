@@ -2751,15 +2751,6 @@ public class PdfReportWriter {
             for (int copy = 1; copy <= safeCopies; copy++) {
                 if (copy > 1) doc.newPage();
 
-                try (InputStream in = PdfReportWriter.class.getResourceAsStream("/META-INF/resources/images/koperasi-dhs-logo.png")) {
-                    if (in != null) {
-                        Image img = Image.getInstance(in.readAllBytes());
-                        img.scaleToFit(28, 28);
-                        img.setAlignment(Element.ALIGN_CENTER);
-                        doc.add(img);
-                    }
-                }
-
                 Paragraph org = new Paragraph("KOPERASI SIMPAN PINJAM\nDANA HIDUP SEJAHTERA", fOrg);
                 org.setAlignment(Element.ALIGN_CENTER);
                 org.setLeading(9.2f);
@@ -2955,7 +2946,6 @@ public class PdfReportWriter {
                 meta.setWidthPercentage(100);
                 addThermalMeta(meta, "Tanggal Pembayaran", data.tglPembayaran() == null ? "-" : data.tglPembayaran().format(dDash), fSmall, fSmall);
                 addThermalMeta(meta, "Tanggal Pembukuan", data.tglPembukuan() == null ? "-" : data.tglPembukuan().format(dDash), fSmall, fSmall);
-                addThermalMeta(meta, "Paraf", "_______________", fSmall, fSmall);
                 if (data.noPk() != null && !data.noPk().isBlank()) {
                     addThermalMeta(meta, "No. PK", data.noPk().trim(), fSmall, fSmallBold);
                 }
