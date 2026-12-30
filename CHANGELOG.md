@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.6.2](https://github.com/kennykarnama/kopkokobow/compare/v1.6.1...v1.6.2) (2026-12-30)
+
+### Bug Fixes
+
+* **receipt:** remove top logo on MODEL: KM and Paraf header line on MODEL: KK ([3d2a2d5](https://github.com/kennykarnama/kopkokobow/commit/3d2a2d5f6654ece8933325cbbe49138aa03942ab))
+
 ## [1.6.1](https://github.com/kennykarnama/kopkokobow/compare/v1.6.0...v1.6.1) (2026-12-29)
 
 ### Bug Fixes
