@@ -2627,40 +2627,30 @@ public class PdfReportWriter {
         PdfPCell cNum = new PdfPCell(new Phrase(num, font));
         cNum.setBorder(Rectangle.NO_BORDER);
         cNum.setPadding(1.5f);
-        cNum.setVerticalAlignment(Element.ALIGN_BOTTOM);
+        cNum.setVerticalAlignment(Element.ALIGN_TOP);
         tbl.addCell(cNum);
 
         PdfPCell cLbl = new PdfPCell(new Phrase(label, font));
         cLbl.setBorder(Rectangle.NO_BORDER);
         cLbl.setPadding(1.5f);
-        cLbl.setVerticalAlignment(Element.ALIGN_BOTTOM);
+        cLbl.setVerticalAlignment(Element.ALIGN_TOP);
         tbl.addCell(cLbl);
 
         PdfPCell cCol = new PdfPCell(new Phrase(":", font));
         cCol.setBorder(Rectangle.NO_BORDER);
         cCol.setPadding(1.5f);
         cCol.setHorizontalAlignment(Element.ALIGN_CENTER);
-        cCol.setVerticalAlignment(Element.ALIGN_BOTTOM);
+        cCol.setVerticalAlignment(Element.ALIGN_TOP);
         tbl.addCell(cCol);
 
-        DottedLineSeparator dots = new DottedLineSeparator();
-        dots.setGap(1.9f);
-        dots.setLineWidth(0.55f);
-        dots.setLineColor(Color.BLACK);
-        dots.setOffset(-1f);
-
-        Paragraph pVal = new Paragraph();
+        Paragraph pVal = new Paragraph(value == null ? "" : value.trim(), font);
         pVal.setLeading(12.2f);
-        if (value != null && !value.isBlank()) {
-            pVal.add(new Chunk(value + " ", font));
-        }
-        pVal.add(new Chunk(dots));
 
         PdfPCell cVal = new PdfPCell();
         cVal.setBorder(Rectangle.NO_BORDER);
         cVal.setPadding(1.5f);
         cVal.setPaddingLeft(3f);
-        cVal.setVerticalAlignment(Element.ALIGN_BOTTOM);
+        cVal.setVerticalAlignment(Element.ALIGN_TOP);
         cVal.addElement(pVal);
         tbl.addCell(cVal);
     }
