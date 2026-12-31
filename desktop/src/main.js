@@ -221,7 +221,7 @@ function createSplashWindow() {
   }
   splashWindow = new BrowserWindow({
     width: 520,
-    height: 410,
+    height: 470,
     resizable: false,
     minimizable: true,
     maximizable: false,

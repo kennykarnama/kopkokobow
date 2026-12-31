@@ -266,3 +266,15 @@ test('UpdateManager checks mock GCS manifest for available, up-to-date, and erro
     await new Promise((resolve) => srv.close(resolve));
   }
 });
+
+test('splash screen includes Kenny Karnama credit and B&W Che Guevara portrait asset', () => {
+  const splashPath = path.resolve(__dirname, '..', 'src', 'splash.html');
+  const assetPath = path.resolve(__dirname, '..', 'assets', 'che-guevara-bw.png');
+
+  assert.equal(fs.existsSync(assetPath), true, 'che-guevara-bw.png asset should exist');
+  assert.ok(fs.statSync(assetPath).size > 0, 'che-guevara-bw.png asset should be non-empty');
+
+  const html = fs.readFileSync(splashPath, 'utf8');
+  assert.ok(html.includes('../assets/che-guevara-bw.png'), 'splash.html should reference che-guevara-bw.png');
+  assert.ok(html.includes('Kenny Karnama'), 'splash.html should display Kenny Karnama');
+});
