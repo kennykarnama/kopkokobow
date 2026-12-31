@@ -24,9 +24,14 @@ import com.vaadin.flow.component.sidenav.SideNav;
 import com.vaadin.flow.component.sidenav.SideNavItem;
 import com.vaadin.flow.router.AfterNavigationEvent;
 import com.vaadin.flow.router.AfterNavigationObserver;
+import com.vaadin.flow.server.VaadinServletRequest;
 import com.vaadin.flow.shared.Registration;
 import com.vaadin.flow.spring.security.AuthenticationContext;
+import id.kopds.kopkokobow.settings.application.LicenseService;
+import id.kopds.kopkokobow.settings.application.SingleDeviceSessionService;
 import id.kopds.kopkokobow.settings.domain.AppUser;
+import id.kopds.kopkokobow.settings.domain.LicenseState;
+import id.kopds.kopkokobow.settings.domain.LicenseState.LicenseStatus;
 import id.kopds.kopkokobow.settings.domain.UserRepository;
 import id.kopds.kopkokobow.settings.domain.UserRole;
 import id.kopds.kopkokobow.settings.infrastructure.DatabaseHealthService;
@@ -37,6 +42,7 @@ import id.kopds.kopkokobow.shared.domain.ProfilePhoto.OwnerType;
 import id.kopds.kopkokobow.telemetry.infrastructure.OpenTelemetryConfig.OtelDomainMeters;
 import id.kopds.kopkokobow.telemetry.infrastructure.TelemetrySanitizer;
 import id.kopds.kopkokobow.ui.audit.AuditTrailView;
+import id.kopds.kopkokobow.ui.auth.LicenseView;
 import id.kopds.kopkokobow.ui.components.ProfileAvatar;
 import id.kopds.kopkokobow.ui.components.ProfilePhotoDialog;
 import id.kopds.kopkokobow.ui.laporan.PembukuanLaporanView;
@@ -46,6 +52,7 @@ import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Scope;
 import jakarta.annotation.security.PermitAll;
+import jakarta.servlet.http.HttpSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -65,6 +72,8 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
     private final transient UserRepository userRepository;
     private final transient ProfilePhotoService profilePhotoService;
     private final transient DatabaseHealthService databaseHealthService;
+    private final transient SingleDeviceSessionService singleDeviceSessionService;
+    private final transient LicenseService licenseService;
     private final transient ObjectProvider<Tracer> tracerProvider;
     private final transient ObjectProvider<OtelDomainMeters> metersProvider;
     private final Div userFooter = new Div();
@@ -78,6 +87,8 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
             UserRepository userRepository,
             ProfilePhotoService profilePhotoService,
             DatabaseHealthService databaseHealthService,
+            SingleDeviceSessionService singleDeviceSessionService,
+            LicenseService licenseService,
             ObjectProvider<Tracer> tracerProvider,
             ObjectProvider<OtelDomainMeters> metersProvider
     ) {
@@ -85,6 +96,8 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
         this.userRepository = userRepository;
         this.profilePhotoService = profilePhotoService;
         this.databaseHealthService = databaseHealthService;
+        this.singleDeviceSessionService = singleDeviceSessionService;
+        this.licenseService = licenseService;
         this.tracerProvider = tracerProvider;
         this.metersProvider = metersProvider;
 
@@ -303,7 +316,12 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
     protected void onAttach(AttachEvent attachEvent) {
         super.onAttach(attachEvent);
         attachEvent.getUI().setPollInterval(15_000);
-        pollRegistration = attachEvent.getUI().addPollListener(e -> refreshHealth(true, true));
+        pollRegistration = attachEvent.getUI().addPollListener(e -> {
+            if (!checkLicenseAndSessionOnPoll(attachEvent.getUI())) {
+                return;
+            }
+            refreshHealth(true, true);
+        });
         getElement().executeJs(
                 "const ci = document.querySelector('vaadin-connection-indicator');"
                         + "if (ci) {"
@@ -537,7 +555,22 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
             statusBanner.add(left, dismissBtn);
             statusBanner.setVisible(true);
         } else {
-            statusBanner.setVisible(false);
+            LicenseState lic = licenseService.currentState();
+            if (licenseService.isEnforced() && lic.status() == LicenseStatus.EXPIRING_SOON) {
+                statusBanner.setClassName("kop-offline-banner slow no-print");
+                Icon clkIc = VaadinIcon.KEY.create();
+                clkIc.setSize("15px");
+                clkIc.getStyle().set("flex-shrink", "0");
+                Span msg = new Span("Peringatan lisensi: masa berlaku berakhir pada " + lic.expiresAt()
+                        + ". Hubungi pengelola aplikasi untuk perpanjangan.");
+                HorizontalLayout left = new HorizontalLayout(clkIc, msg);
+                left.setAlignItems(FlexComponent.Alignment.CENTER);
+                left.setSpacing(true);
+                statusBanner.add(left);
+                statusBanner.setVisible(true);
+            } else {
+                statusBanner.setVisible(false);
+            }
         }
 
         if (notifyRecovery && prev == ConnectionState.DISCONNECTED && cur == ConnectionState.CONNECTED) {
@@ -545,5 +578,35 @@ public class MainLayout extends AppLayout implements AfterNavigationObserver {
                     4500, Notification.Position.TOP_END)
                     .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
         }
+    }
+
+    private boolean checkLicenseAndSessionOnPoll(UI ui) {
+        if (licenseService.isEnforced() && !licenseService.currentState().isAllowed()) {
+            ui.navigate(LicenseView.class);
+            return false;
+        }
+        var maybeUser = authContext.getAuthenticatedUser(UserDetails.class);
+        if (maybeUser.isEmpty()) {
+            return true;
+        }
+        VaadinServletRequest req = VaadinServletRequest.getCurrent();
+        if (req == null) {
+            return true;
+        }
+        HttpSession session = req.getHttpServletRequest().getSession(false);
+        Object tok = session == null ? null : session.getAttribute(SingleDeviceSessionService.SESSION_TOKEN_ATTR);
+        if (tok == null) {
+            return true;
+        }
+        if (!singleDeviceSessionService.verifyAndTouch(maybeUser.get().getUsername(), String.valueOf(tok), false)) {
+            try {
+                session.invalidate();
+            } catch (IllegalStateException ignored) {
+                // already invalidated
+            }
+            ui.getPage().setLocation("/login?kicked=true");
+            return false;
+        }
+        return true;
     }
 }

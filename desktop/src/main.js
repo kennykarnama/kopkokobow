@@ -10,6 +10,7 @@ const {
   dialog,
   ipcMain,
   nativeImage,
+  safeStorage,
   session,
   shell,
 } = require('electron');
@@ -24,9 +25,22 @@ const {
   defaultConfigFile,
   hasConfiguredJdbcUrl,
   maskJdbcUrl,
+  migratePlaintextJdbcUrlIfNeeded,
   readJdbcUrl,
   saveJdbcUrl,
 } = require('./config-store');
+
+const safeStorageAdapter = {
+  isAvailable: () => {
+    try {
+      return Boolean(safeStorage && safeStorage.isEncryptionAvailable());
+    } catch {
+      return false;
+    }
+  },
+  encryptString: (value) => safeStorage.encryptString(value),
+  decryptString: (buffer) => safeStorage.decryptString(buffer),
+};
 const {
   isDevToolsAllowed,
   isBlockedDevToolsShortcut,
@@ -589,7 +603,10 @@ async function bootBackendAndOpen() {
   createSplashWindow();
   sendSplashStatus('Memulai layanan backend Koperasi DHS...');
   try {
-    const url = await backendManager.start();
+    const resolvedJdbcUrl = readJdbcUrl(defaultConfigFile(), safeStorageAdapter)
+      || (process.env.JDBC_DATABASE_URL || '').trim();
+    const extraEnv = resolvedJdbcUrl ? { JDBC_DATABASE_URL: resolvedJdbcUrl } : undefined;
+    const url = await backendManager.start(extraEnv);
     activeUrl = url;
     backendStarted = true;
     sendSplashStatus('Membuka antarmuka Koperasi DHS...');
@@ -619,7 +636,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('config:get-db', () => {
     const filePath = defaultConfigFile();
-    const current = readJdbcUrl(filePath) || (process.env.JDBC_DATABASE_URL || '').trim();
+    const current = readJdbcUrl(filePath, safeStorageAdapter) || (process.env.JDBC_DATABASE_URL || '').trim();
     return {
       configPath: filePath,
       maskedUrl: maskJdbcUrl(current),
@@ -629,7 +646,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('config:save-db', async (_event, jdbcUrl) => {
     try {
-      saveJdbcUrl(jdbcUrl, defaultConfigFile());
+      saveJdbcUrl(jdbcUrl, defaultConfigFile(), safeStorageAdapter);
       const wasFromApp = setupOpenedFromApp;
       if (setupWindow && !setupWindow.isDestroyed()) {
         setupOpenedFromApp = true; // prevent closed listener from quitting app
@@ -667,7 +684,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('about:get-info', async () => {
     const filePath = defaultConfigFile();
-    const current = readJdbcUrl(filePath) || (process.env.JDBC_DATABASE_URL || '').trim();
+    const current = readJdbcUrl(filePath, safeStorageAdapter) || (process.env.JDBC_DATABASE_URL || '').trim();
     const backendVersion = await fetchBackendBuildVersion(activeUrl);
     return {
       appName: APP_NAME,
@@ -767,8 +784,14 @@ if (!gotSingleInstanceLock) {
     createTray();
     configureDownloads();
 
+    try {
+      migratePlaintextJdbcUrlIfNeeded(defaultConfigFile(), safeStorageAdapter);
+    } catch {
+      // Non-fatal: keep reading plaintext fallback if OS keystore unavailable
+    }
+
     const hasDevUrl = Boolean(process.env.KOPDS_DEV_URL && process.env.KOPDS_DEV_URL.trim());
-    if (!hasDevUrl && !hasConfiguredJdbcUrl(defaultConfigFile(), process.env)) {
+    if (!hasDevUrl && !hasConfiguredJdbcUrl(defaultConfigFile(), process.env, safeStorageAdapter)) {
       createSetupWindow(false);
     } else {
       await bootBackendAndOpen();

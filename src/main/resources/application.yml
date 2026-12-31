@@ -2,6 +2,12 @@ server:
   address: 127.0.0.1
   port: 18080
   shutdown: graceful
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: lax
 
 spring:
   application:
@@ -30,6 +36,14 @@ kopkokobow:
   telemetry:
     dir: ${user.home}/.kopkokobow/telemetry
     metrics-interval-seconds: 60
+  license:
+    enabled: true
+    base-url: https://storage.googleapis.com/kennyf/koperasi-dhs/licenses
+    public-key: MCowBQYDK2VwAyEA/TjjdEv1k/wWY9miD6ge3Zp9U0YKwLvrLMqIUsTFXlU=
+    refresh-minutes: 15
+  session:
+    single-device-enabled: true
+    stale-seconds: 120
 
 management:
   tracing:

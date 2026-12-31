@@ -156,7 +156,7 @@ class BackendManager {
     throw new Error(`Timeout menunggu backend siap di ${healthUrl} (${Math.round(timeoutMs / 1000)} detik).`);
   }
 
-  async start() {
+  async start(extraEnv) {
     this._stopping = false;
     this.logLines = [];
 
@@ -213,7 +213,7 @@ class BackendManager {
     const child = spawn(javaBin, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-      env: { ...this.env },
+      env: { ...this.env, ...(extraEnv || {}) },
     });
     this.child = child;
 

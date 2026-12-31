@@ -10,8 +10,12 @@ import com.vaadin.flow.component.login.LoginI18n;
 import com.vaadin.flow.router.BeforeEnterEvent;
 import com.vaadin.flow.router.BeforeEnterObserver;
 import com.vaadin.flow.router.PageTitle;
+import com.vaadin.flow.router.QueryParameters;
 import com.vaadin.flow.router.Route;
 import com.vaadin.flow.server.auth.AnonymousAllowed;
+
+import java.util.List;
+import java.util.Map;
 
 @Route("login")
 @PageTitle("Masuk | Koperasi Dana Hidup Sejahtera (DHS)")
@@ -19,6 +23,7 @@ import com.vaadin.flow.server.auth.AnonymousAllowed;
 public class LoginView extends Div implements BeforeEnterObserver {
 
     private final LoginForm loginForm = new LoginForm();
+    private final Div alertBox = new Div();
 
     public LoginView() {
         addClassName("kop-login-shell");
@@ -40,6 +45,14 @@ public class LoginView extends Div implements BeforeEnterObserver {
         titleWrap.add(title, sub);
         brand.add(logo, titleWrap);
 
+        alertBox.setVisible(false);
+        alertBox.getStyle()
+                .set("padding", "0.65rem 0.85rem")
+                .set("border-radius", "8px")
+                .set("font-size", "0.84rem")
+                .set("line-height", "1.4")
+                .set("margin-bottom", "0.65rem");
+
         LoginI18n i18n = LoginI18n.createDefault();
         i18n.getForm().setTitle("Masuk ke Aplikasi");
         i18n.getForm().setUsername("Username");
@@ -51,20 +64,46 @@ public class LoginView extends Div implements BeforeEnterObserver {
         loginForm.setAction("login");
         loginForm.setForgotPasswordButtonVisible(false);
 
-        Div hint = new Div();
-        hint.addClassName("kop-hint-box");
-        hint.add(new Span("Akun lokal default (sandi: 123456): "));
-        Span users = new Span("bendahara, kasir, ketua, sekretaris, pengawas");
-        users.getStyle().set("font-weight", "600").set("color", "var(--kop-text)");
-        hint.add(users);
-
-        card.add(brand, loginForm, hint);
+        card.add(brand, alertBox, loginForm);
         add(card);
     }
 
     @Override
     public void beforeEnter(BeforeEnterEvent event) {
-        boolean hasError = event.getLocation().getQueryParameters().getParameters().containsKey("error");
+        QueryParameters qp = event.getLocation().getQueryParameters();
+        Map<String, List<String>> params = qp.getParameters();
+        boolean hasError = params.containsKey("error");
         loginForm.setError(hasError);
+
+        if (params.containsKey("alreadyActive")) {
+            String device = params.getOrDefault("device", List.of("perangkat lain")).stream()
+                    .findFirst().orElse("perangkat lain");
+            showAlert("Akun ini sedang aktif di perangkat lain (" + device
+                    + "). Silakan keluar dari perangkat tersebut terlebih dahulu sebelum masuk di sini.", true);
+        } else if (params.containsKey("kicked")) {
+            showAlert("Sesi Anda telah diakhiri karena akun masuk di perangkat lain atau diputus oleh Ketua.", true);
+        } else if (params.containsKey("locked")) {
+            showAlert("Terlalu banyak percobaan login gagal. Akun dikunci sementara selama 5 menit.", true);
+        } else if (params.containsKey("expired")) {
+            showAlert("Sesi Anda berakhir karena tidak aktif. Silakan masuk kembali.", false);
+        } else {
+            alertBox.setVisible(false);
+        }
+    }
+
+    private void showAlert(String message, boolean error) {
+        alertBox.setText(message);
+        if (error) {
+            alertBox.getStyle()
+                    .set("background", "#fef2f2")
+                    .set("border", "1px solid #fecaca")
+                    .set("color", "#991b1b");
+        } else {
+            alertBox.getStyle()
+                    .set("background", "#fffbeb")
+                    .set("border", "1px solid #fde68a")
+                    .set("color", "#92400e");
+        }
+        alertBox.setVisible(true);
     }
 }

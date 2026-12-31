@@ -8,3 +8,8 @@ kopkokobow:
   log:
     dir: target/test-logs
   device-config-file: target/test-telemetry/device.properties
+  license:
+    enabled: false
+  session:
+    single-device-enabled: true
+    stale-seconds: 120

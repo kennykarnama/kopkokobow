@@ -43,10 +43,16 @@ import id.kopds.kopkokobow.reporting.domain.ThermalPrinterConfig.ConnectionMode;
 import id.kopds.kopkokobow.reporting.infrastructure.CutoverSupplementTemplateWriter;
 import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.settings.application.DatabaseBackupService;
+import id.kopds.kopkokobow.settings.application.LicenseService;
 import id.kopds.kopkokobow.settings.application.PolicySettingsService;
+import id.kopds.kopkokobow.settings.application.SingleDeviceSessionService;
+import id.kopds.kopkokobow.settings.application.SingleDeviceSessionService.ActiveSessionInfo;
 import id.kopds.kopkokobow.settings.domain.AppUser;
 import id.kopds.kopkokobow.settings.domain.KoperasiPolicy;
+import id.kopds.kopkokobow.settings.domain.LicenseState;
+import id.kopds.kopkokobow.settings.domain.LicenseState.RegisteredDevice;
 import id.kopds.kopkokobow.settings.domain.UserRepository;
+import id.kopds.kopkokobow.settings.domain.UserRole;
 import id.kopds.kopkokobow.shared.application.ProfilePhotoService;
 import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
@@ -90,6 +96,8 @@ public class PengaturanImportView extends VerticalLayout {
     private final transient TelemetryBundleService telemetryBundleService;
     private final transient DeviceIdentityStore deviceIdentityStore;
     private final transient UserRepository userRepository;
+    private final transient SingleDeviceSessionService singleDeviceSessionService;
+    private final transient LicenseService licenseService;
     private final transient ProfilePhotoService profilePhotoService;
     private final transient AuthenticationContext authContext;
     private final String defaultExcelDir;
@@ -103,6 +111,8 @@ public class PengaturanImportView extends VerticalLayout {
             TelemetryBundleService telemetryBundleService,
             DeviceIdentityStore deviceIdentityStore,
             UserRepository userRepository,
+            SingleDeviceSessionService singleDeviceSessionService,
+            LicenseService licenseService,
             ProfilePhotoService profilePhotoService,
             AuthenticationContext authContext,
             @Value("${kopkokobow.default-excel-dir}") String defaultExcelDir
@@ -115,6 +125,8 @@ public class PengaturanImportView extends VerticalLayout {
         this.telemetryBundleService = telemetryBundleService;
         this.deviceIdentityStore = deviceIdentityStore;
         this.userRepository = userRepository;
+        this.singleDeviceSessionService = singleDeviceSessionService;
+        this.licenseService = licenseService;
         this.profilePhotoService = profilePhotoService;
         this.authContext = authContext;
         this.defaultExcelDir = defaultExcelDir;
@@ -1022,13 +1034,17 @@ public class PengaturanImportView extends VerticalLayout {
     }
 
     private Div buildUsersPanel() {
+        Div wrapper = new Div();
+        wrapper.setWidthFull();
+
         Div card = new Div();
         card.addClassName("kop-card");
         card.setWidthFull();
+        card.getStyle().set("margin-bottom", "1rem");
 
-        H3 title = new H3("Daftar Pengguna & Foto Profil");
+        H3 title = new H3("Daftar Pengguna, Foto Profil & Sesi Aktif");
         title.getStyle().set("margin", "0 0 0.35rem 0").set("font-size", "1rem");
-        Paragraph info = new Paragraph("Kelola foto profil setiap akun pengurus / kasir. Jika foto belum diunggah, aplikasi otomatis menampilkan gambar inisial nama.");
+        Paragraph info = new Paragraph("Satu akun hanya dapat aktif di satu perangkat dalam satu waktu. Hanya Ketua yang berwenang memutus sesi aktif perangkat lain.");
         info.getStyle().set("font-size", "0.84rem").set("color", "var(--kop-muted)").set("margin", "0 0 0.85rem 0");
 
         Grid<AppUser> grid = new Grid<>();
@@ -1037,6 +1053,9 @@ public class PengaturanImportView extends VerticalLayout {
 
         String actor = authContext.getAuthenticatedUser(UserDetails.class)
                 .map(UserDetails::getUsername).orElse("system");
+        UserRole actorRole = userRepository.findByUsername(actor).map(AppUser::role).orElse(UserRole.KASIR);
+        boolean isKetua = actorRole == UserRole.KETUA;
+        Map<String, ActiveSessionInfo> activeSessions = new ConcurrentHashMap<>(singleDeviceSessionService.listActiveSessions());
 
         grid.addComponentColumn(u -> {
                     HorizontalLayout cell = new HorizontalLayout(ProfileAvatar.forUser(u, 34), new Span(u.fullName()));
@@ -1047,17 +1066,29 @@ public class PengaturanImportView extends VerticalLayout {
                     return cell;
                 })
                 .setHeader("Nama Lengkap").setFlexGrow(2);
-        grid.addColumn(AppUser::username).setHeader("Username").setWidth("130px").setFlexGrow(0);
-        grid.addColumn(u -> u.role().displayName()).setHeader("Peran").setWidth("150px").setFlexGrow(0);
-        grid.addColumn(AppUser::title).setHeader("Jabatan").setFlexGrow(1);
+        grid.addColumn(AppUser::username).setHeader("Username").setWidth("120px").setFlexGrow(0);
+        grid.addColumn(u -> u.role().displayName()).setHeader("Peran").setWidth("135px").setFlexGrow(0);
+        grid.addComponentColumn(u -> {
+                    ActiveSessionInfo ses = activeSessions.get(u.username().toLowerCase());
+                    if (ses == null) {
+                        Span off = new Span("Offline");
+                        off.addClassName("kop-badge-muted");
+                        return off;
+                    }
+                    boolean fresh = singleDeviceSessionService.isFresh(ses);
+                    Span badge = new Span(ses.deviceLabel() + (fresh ? " (Aktif)" : " (Tidak aktif)"));
+                    badge.addClassName(fresh ? "kop-badge-ok" : "kop-badge-warn");
+                    return badge;
+                })
+                .setHeader("Sesi Aktif").setFlexGrow(1);
         grid.addComponentColumn(u -> {
                     Span badge = new Span(u.active() ? "Aktif" : "Nonaktif");
                     badge.addClassName(u.active() ? "kop-badge-ok" : "kop-badge-muted");
                     return badge;
                 })
-                .setHeader("Status").setWidth("96px").setFlexGrow(0);
+                .setHeader("Status").setWidth("88px").setFlexGrow(0);
         grid.addComponentColumn(u -> {
-                    Button btn = new Button("Foto Profil", VaadinIcon.CAMERA.create(), e ->
+                    Button btn = new Button("Foto", VaadinIcon.CAMERA.create(), e ->
                             new ProfilePhotoDialog(
                                     OwnerType.USER,
                                     u.id(),
@@ -1082,13 +1113,95 @@ public class PengaturanImportView extends VerticalLayout {
                             ).open()
                     );
                     btn.addThemeVariants(ButtonVariant.LUMO_SMALL);
-                    return btn;
+
+                    HorizontalLayout acts = new HorizontalLayout(btn);
+                    acts.setSpacing(false);
+                    acts.getStyle().set("gap", "0.3rem");
+
+                    // STRICT: only KETUA can force-logout an active session (BENDAHARA cannot)
+                    if (isKetua) {
+                        ActiveSessionInfo ses = activeSessions.get(u.username().toLowerCase());
+                        if (ses != null) {
+                            Button kickBtn = new Button("Putuskan Sesi", VaadinIcon.SIGN_OUT.create(), e -> {
+                                try {
+                                    singleDeviceSessionService.forceLogout(u.username(), actorRole, actor);
+                                    activeSessions.clear();
+                                    activeSessions.putAll(singleDeviceSessionService.listActiveSessions());
+                                    grid.getDataProvider().refreshAll();
+                                    Notification.show("Sesi " + u.username() + " berhasil diputus.", 3500, Notification.Position.TOP_END)
+                                            .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+                                } catch (DomainException ex) {
+                                    Notification.show(ex.getMessage(), 4500, Notification.Position.TOP_CENTER)
+                                            .addThemeVariants(NotificationVariant.LUMO_ERROR);
+                                }
+                            });
+                            kickBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_ERROR, ButtonVariant.LUMO_TERTIARY);
+                            acts.add(kickBtn);
+                        }
+                    }
+                    return acts;
                 })
-                .setHeader("Aksi").setWidth("140px").setFlexGrow(0);
+                .setHeader("Aksi").setWidth(isKetua ? "230px" : "110px").setFlexGrow(0);
 
         grid.setItems(userRepository.findAll());
         card.add(title, info, grid);
-        return card;
+
+        // License & Registered Devices Card
+        Div licCard = new Div();
+        licCard.addClassName("kop-card");
+        licCard.setWidthFull();
+
+        H3 licTitle = new H3("Lisensi & Perangkat Terdaftar");
+        licTitle.getStyle().set("margin", "0 0 0.45rem 0").set("font-size", "1rem");
+
+        LicenseState st = licenseService.currentState();
+        Span licMeta = new Span();
+        Span licBadge = new Span();
+        Runnable syncLicUi = () -> {
+            LicenseState cur = licenseService.currentState();
+            licBadge.setText(cur.status().label());
+            licBadge.setClassName(cur.isAllowed() ? "kop-badge-ok" : "kop-badge-warn");
+            String exp = cur.expiresAt() == null ? "-" : cur.expiresAt().toString();
+            licMeta.setText("ID: " + cur.licenseId() + "  •  Berlaku s/d: " + exp
+                    + "  •  Perangkat aktif: " + cur.activeDevices() + " / " + cur.maxDevices()
+                    + "  •  Device ini: " + licenseService.currentDevice().deviceLabel());
+        };
+        syncLicUi.run();
+        licMeta.getStyle().set("font-size", "0.84rem").set("color", "var(--kop-muted)");
+
+        Grid<RegisteredDevice> devGrid = new Grid<>();
+        devGrid.addThemeVariants(GridVariant.LUMO_ROW_STRIPES, GridVariant.LUMO_NO_BORDER, GridVariant.LUMO_COMPACT);
+        devGrid.setAllRowsVisible(true);
+        devGrid.addColumn(RegisteredDevice::deviceLabel).setHeader("Label Perangkat").setFlexGrow(1);
+        devGrid.addColumn(RegisteredDevice::hostname).setHeader("Hostname").setWidth("140px").setFlexGrow(0);
+        devGrid.addColumn(RegisteredDevice::osName).setHeader("OS").setWidth("120px").setFlexGrow(0);
+        devGrid.addColumn(RegisteredDevice::appVersion).setHeader("Versi").setWidth("100px").setFlexGrow(0);
+        devGrid.addComponentColumn(d -> {
+            Span b = new Span(d.isActive() ? "Aktif" : "Dinonaktifkan");
+            b.addClassName(d.isActive() ? "kop-badge-ok" : "kop-badge-warn");
+            return b;
+        }).setHeader("Status").setWidth("120px").setFlexGrow(0);
+        devGrid.setItems(licenseService.listRegisteredDevices());
+
+        Button recheckLicBtn = new Button("Periksa Lisensi Sekarang", VaadinIcon.REFRESH.create(), e -> {
+            LicenseState updated = licenseService.refreshNow();
+            syncLicUi.run();
+            devGrid.setItems(licenseService.listRegisteredDevices());
+            Notification.show("Status lisensi: " + updated.status().label(), 3500, Notification.Position.TOP_END)
+                    .addThemeVariants(updated.isAllowed() ? NotificationVariant.LUMO_SUCCESS : NotificationVariant.LUMO_ERROR);
+        });
+        recheckLicBtn.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_PRIMARY);
+
+        HorizontalLayout licTop = new HorizontalLayout(licBadge, licMeta, recheckLicBtn);
+        licTop.setWidthFull();
+        licTop.setAlignItems(Alignment.CENTER);
+        licTop.expand(licMeta);
+        licTop.getStyle().set("margin-bottom", "0.75rem").set("flex-wrap", "wrap").set("gap", "0.5rem");
+
+        licCard.add(licTitle, licTop, devGrid);
+
+        wrapper.add(card, licCard);
+        return wrapper;
     }
 
     private Div buildSaldoAwalPanel() {

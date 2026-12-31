@@ -6,6 +6,7 @@ const path = require('node:path');
 
 const PROPERTIES_HEADER = '# Koperasi Dana Hidup Sejahtera (DHS) database configuration';
 const JDBC_KEY = 'jdbc.url';
+const JDBC_ENC_KEY = 'jdbc.url.enc';
 
 function defaultConfigDir(homeDir) {
   return path.join(homeDir || os.homedir(), '.kopkokobow');
@@ -74,7 +75,17 @@ function escapePropertiesValue(value) {
   return out;
 }
 
-function readJdbcUrl(configFile) {
+function canUseCrypto(cryptoAdapter) {
+  return Boolean(
+    cryptoAdapter
+    && typeof cryptoAdapter.isAvailable === 'function'
+    && typeof cryptoAdapter.encryptString === 'function'
+    && typeof cryptoAdapter.decryptString === 'function'
+    && cryptoAdapter.isAvailable()
+  );
+}
+
+function readRawProperty(configFile, targetKey) {
   const filePath = configFile || defaultConfigFile();
   if (!fs.existsSync(filePath)) {
     return '';
@@ -92,19 +103,38 @@ function readJdbcUrl(configFile) {
       continue;
     }
     const match = trimmed.match(/^([A-Za-z0-9_.-]+)\s*[=:]\s*(.*)$/);
-    if (match && match[1] === JDBC_KEY) {
+    if (match && match[1] === targetKey) {
       return unescapePropertiesValue(match[2]).trim();
     }
   }
   return '';
 }
 
-function hasConfiguredJdbcUrl(configFile, env) {
+function readJdbcUrl(configFile, cryptoAdapter) {
+  const enc = readRawProperty(configFile, JDBC_ENC_KEY);
+  if (enc && canUseCrypto(cryptoAdapter)) {
+    try {
+      const buf = Buffer.from(enc, 'base64');
+      const dec = cryptoAdapter.decryptString(buf);
+      if (dec && dec.trim()) {
+        return dec.trim();
+      }
+    } catch {
+      // Fall back to plaintext key if decrypt fails
+    }
+  }
+  return readRawProperty(configFile, JDBC_KEY);
+}
+
+function hasConfiguredJdbcUrl(configFile, env, cryptoAdapter) {
   const runtimeEnv = env || process.env;
   if (runtimeEnv.JDBC_DATABASE_URL && runtimeEnv.JDBC_DATABASE_URL.trim()) {
     return true;
   }
-  return readJdbcUrl(configFile).length > 0;
+  if (readRawProperty(configFile, JDBC_ENC_KEY).length > 0 && canUseCrypto(cryptoAdapter)) {
+    return readJdbcUrl(configFile, cryptoAdapter).length > 0;
+  }
+  return readRawProperty(configFile, JDBC_KEY).length > 0;
 }
 
 function validateJdbcUrl(jdbcUrl) {
@@ -121,13 +151,19 @@ function validateJdbcUrl(jdbcUrl) {
   return trimmed;
 }
 
-function saveJdbcUrl(jdbcUrl, configFile) {
+function saveJdbcUrl(jdbcUrl, configFile, cryptoAdapter) {
   const validated = validateJdbcUrl(jdbcUrl);
   const filePath = configFile || defaultConfigFile();
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
 
-  const body = `${PROPERTIES_HEADER}\n${JDBC_KEY}=${escapePropertiesValue(validated)}\n`;
+  let body;
+  if (canUseCrypto(cryptoAdapter)) {
+    const encryptedB64 = Buffer.from(cryptoAdapter.encryptString(validated)).toString('base64');
+    body = `${PROPERTIES_HEADER}\n${JDBC_ENC_KEY}=${escapePropertiesValue(encryptedB64)}\n`;
+  } else {
+    body = `${PROPERTIES_HEADER}\n${JDBC_KEY}=${escapePropertiesValue(validated)}\n`;
+  }
   fs.writeFileSync(filePath, body, { encoding: 'utf8', mode: 0o600 });
 
   if (process.platform !== 'win32') {
@@ -138,6 +174,19 @@ function saveJdbcUrl(jdbcUrl, configFile) {
     }
   }
   return validated;
+}
+
+function migratePlaintextJdbcUrlIfNeeded(configFile, cryptoAdapter) {
+  if (!canUseCrypto(cryptoAdapter)) {
+    return false;
+  }
+  const plain = readRawProperty(configFile, JDBC_KEY);
+  const enc = readRawProperty(configFile, JDBC_ENC_KEY);
+  if (!plain || enc) {
+    return false;
+  }
+  saveJdbcUrl(plain, configFile, cryptoAdapter);
+  return true;
 }
 
 function maskJdbcUrl(jdbcUrl) {
@@ -154,5 +203,6 @@ module.exports = {
   hasConfiguredJdbcUrl,
   validateJdbcUrl,
   saveJdbcUrl,
+  migratePlaintextJdbcUrlIfNeeded,
   maskJdbcUrl,
 };

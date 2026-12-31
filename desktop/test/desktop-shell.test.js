@@ -278,3 +278,66 @@ test('splash screen includes Kenny Karnama credit and B&W Che Guevara portrait a
   assert.ok(html.includes('../assets/che-guevara-bw.png'), 'splash.html should reference che-guevara-bw.png');
   assert.ok(html.includes('Kenny Karnama'), 'splash.html should display Kenny Karnama');
 });
+
+test('config-store encrypts JDBC URL with cryptoAdapter and migrates legacy plaintext', () => {
+  const { migratePlaintextJdbcUrlIfNeeded } = require('../src/config-store');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kopds-cfg-enc-'));
+  const cfgPath = path.join(tmpDir, 'config.properties');
+  const secretUrl = 'jdbc:postgresql://db.example.com:26257/kopds?sslmode=verify-full&user=admin&password=SuperSecretValue123';
+
+  const mockCrypto = {
+    isAvailable: () => true,
+    encryptString: (str) => Buffer.from(Buffer.from(str, 'utf8').toString('hex'), 'utf8'),
+    decryptString: (buf) => Buffer.from(buf.toString('utf8'), 'hex').toString('utf8'),
+  };
+
+  try {
+    // Direct encrypted save must not store plaintext password
+    saveJdbcUrl(secretUrl, cfgPath, mockCrypto);
+    const rawEncFile = fs.readFileSync(cfgPath, 'utf8');
+    assert.ok(rawEncFile.includes('jdbc.url.enc='), 'expected jdbc.url.enc key');
+    assert.ok(!rawEncFile.includes('SuperSecretValue123'), 'plaintext password must not appear in file');
+    assert.equal(readJdbcUrl(cfgPath, mockCrypto), secretUrl);
+    assert.equal(hasConfiguredJdbcUrl(cfgPath, {}, mockCrypto), true);
+
+    // Legacy plaintext migration converts file in place
+    saveJdbcUrl(secretUrl, cfgPath);
+    assert.ok(fs.readFileSync(cfgPath, 'utf8').includes('SuperSecretValue123'));
+    assert.equal(migratePlaintextJdbcUrlIfNeeded(cfgPath, mockCrypto), true);
+    const afterMigrate = fs.readFileSync(cfgPath, 'utf8');
+    assert.ok(afterMigrate.includes('jdbc.url.enc='));
+    assert.ok(!afterMigrate.includes('SuperSecretValue123'));
+    assert.equal(readJdbcUrl(cfgPath, mockCrypto), secretUrl);
+    assert.equal(migratePlaintextJdbcUrlIfNeeded(cfgPath, mockCrypto), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('license-ctl signs and verifies Ed25519 licenses and rejects tampering', async () => {
+  const crypto = require('node:crypto');
+  const { pathToFileURL } = require('node:url');
+  const modPath = path.resolve(__dirname, '..', '..', 'scripts', 'license-ctl.mjs');
+  const { signLicense, verifyLicense, hashLicenseKey } = await import(pathToFileURL(modPath).href);
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const pubB64 = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+
+  const signed = signLicense({
+    licenseId: 'LIC-UNIT-001',
+    organization: 'Koperasi Unit',
+    status: 'ACTIVE',
+    expiresAt: '2027-12-31',
+    maxDevices: 3,
+    revokedDeviceIds: ['b', 'a'],
+    offlineGraceHours: 24,
+    message: '',
+    issuedAt: '2026-12-31T00:00:00.000Z',
+  }, privPem);
+
+  assert.equal(verifyLicense(signed, pubB64), true);
+  assert.deepEqual(signed.revokedDeviceIds, ['a', 'b']);
+  assert.equal(verifyLicense({ ...signed, status: 'REVOKED' }, pubB64), false);
+  assert.equal(hashLicenseKey('KOPDS-1234').length, 64);
+});
