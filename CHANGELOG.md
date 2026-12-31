@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.10.0](https://github.com/kennykarnama/kopkokobow/compare/v1.9.0...v1.10.0) (2026-12-31)
+
+### Features
+
+* **security:** add single-device sign-on, remote-revocable Ed25519 licensing, login hardening, and encrypted DB config ([e58da28](https://github.com/kennykarnama/kopkokobow/commit/e58da28849feb401966ade4bb48df3acdda4a740))
+
 ## [1.9.0](https://github.com/kennykarnama/kopkokobow/compare/v1.8.0...v1.9.0) (2026-12-31)
 
 ### Features
