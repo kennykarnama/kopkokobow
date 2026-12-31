@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.8.0](https://github.com/kennykarnama/kopkokobow/compare/v1.7.1...v1.8.0) (2026-12-31)
+
+### Features
+
+* **receipt:** customize Bukti Pengeluaran Kas for Pinjaman Sementara and default bunga to 3% ([bc4aa8f](https://github.com/kennykarnama/kopkokobow/commit/bc4aa8f8850a2bcd0c7f2fb5e593328ad70c52df))
+
 ## [1.7.1](https://github.com/kennykarnama/kopkokobow/compare/v1.7.0...v1.7.1) (2026-12-30)
 
 ### Bug Fixes
