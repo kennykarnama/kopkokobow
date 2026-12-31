@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.9.0](https://github.com/kennykarnama/kopkokobow/compare/v1.8.0...v1.9.0) (2026-12-31)
+
+### Features
+
+* **desktop:** add Kenny Karnama credit and B&W Che Guevara portrait to splash screen ([ba81e06](https://github.com/kennykarnama/kopkokobow/commit/ba81e0642900096352fb305b5899a7fde9231f04))
+
 ## [1.8.0](https://github.com/kennykarnama/kopkokobow/compare/v1.7.1...v1.8.0) (2026-12-31)
 
 ### Features
