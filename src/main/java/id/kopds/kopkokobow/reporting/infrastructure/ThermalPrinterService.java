@@ -2,6 +2,7 @@ package id.kopds.kopkokobow.reporting.infrastructure;
 
 import id.kopds.kopkokobow.accounting.domain.AccountCode;
 import id.kopds.kopkokobow.lending.domain.LoanApplication;
+import id.kopds.kopkokobow.lending.domain.LoanType;
 import id.kopds.kopkokobow.membership.domain.ActiveLoanItem;
 import id.kopds.kopkokobow.membership.domain.LoketReceiptSummary;
 import id.kopds.kopkokobow.membership.domain.Member;
@@ -393,6 +394,10 @@ public class ThermalPrinterService {
                 ? loan.atbBulanan()
                 : Money.of(Math.round((double) pokok.rupiah() / tenor));
         Money bungaBln = Money.of(Math.round(pokok.rupiah() * (loan.sukuBungaPersen() / 100.0)));
+        boolean isSementara = loan.loanType() == LoanType.JANGKA_PENDEK;
+        String bulanAcuan = isSementara
+                ? ThermalDisbursementReceiptData.formatJatuhTempoBulan(payDate, tenor)
+                : ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(payDate);
         return new ThermalDisbursementReceiptData(
                 ThermalDisbursementReceiptData.formatDefaultNoSurat(loan.noPk(), payDate),
                 loan.noPk(),
@@ -402,13 +407,14 @@ public class ThermalPrinterService {
                 loan.memberNama(),
                 pokok,
                 tenor,
-                ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(payDate),
+                bulanAcuan,
                 angsPokok,
                 loan.sukuBungaPersen(),
                 bungaBln,
                 "Sumbawa Besar",
                 cfg.namaKetua(),
-                cfg.namaBendahara()
+                cfg.namaBendahara(),
+                isSementara
         );
     }
 
@@ -432,6 +438,10 @@ public class ThermalPrinterService {
                 ? loan.atbBulanan()
                 : Money.of(Math.round((double) pokok.rupiah() / tenor));
         Money bungaBln = Money.of(Math.round(pokok.rupiah() * (loan.sukuBungaPersen() / 100.0)));
+        boolean isSementara = "JANGKA_PENDEK".equalsIgnoreCase(loan.loanType());
+        String bulanAcuan = isSementara
+                ? ThermalDisbursementReceiptData.formatJatuhTempoBulan(payDate, tenor)
+                : ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(payDate);
         return new ThermalDisbursementReceiptData(
                 ThermalDisbursementReceiptData.formatDefaultNoSurat(loan.noPk(), payDate),
                 loan.noPk(),
@@ -441,13 +451,14 @@ public class ThermalPrinterService {
                 namaAnggota,
                 pokok,
                 tenor,
-                ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(payDate),
+                bulanAcuan,
                 angsPokok,
                 loan.sukuBungaPersen(),
                 bungaBln,
                 "Sumbawa Besar",
                 cfg.namaKetua(),
-                cfg.namaBendahara()
+                cfg.namaBendahara(),
+                isSementara
         );
     }
 

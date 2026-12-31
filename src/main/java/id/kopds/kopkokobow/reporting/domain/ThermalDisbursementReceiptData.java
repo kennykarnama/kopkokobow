@@ -24,8 +24,31 @@ public record ThermalDisbursementReceiptData(
         Money bungaBulanan,
         String kotaTtd,
         String namaKetua,
-        String namaBendahara
+        String namaBendahara,
+        boolean pinjamanSementara
 ) {
+    public ThermalDisbursementReceiptData(
+            String noSurat,
+            String noPk,
+            LocalDate tglPembayaran,
+            LocalDate tglPembukuan,
+            int noAnggota,
+            String namaAnggota,
+            Money pokokPinjaman,
+            int tenorBulan,
+            String mulaiDiangsurBulan,
+            Money angsuranPokok,
+            double bungaPersen,
+            Money bungaBulanan,
+            String kotaTtd,
+            String namaKetua,
+            String namaBendahara
+    ) {
+        this(noSurat, noPk, tglPembayaran, tglPembukuan, noAnggota, namaAnggota,
+                pokokPinjaman, tenorBulan, mulaiDiangsurBulan, angsuranPokok,
+                bungaPersen, bungaBulanan, kotaTtd, namaKetua, namaBendahara, false);
+    }
+
     private static final String[] ROMAN_MONTHS = {
             "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"
     };
@@ -37,6 +60,23 @@ public record ThermalDisbursementReceiptData(
 
     public Money totalAngsuranBulanan() {
         return safe(angsuranPokok).plus(safe(bungaBulanan));
+    }
+
+    public Money totalBungaSementara() {
+        int tenor = Math.max(1, tenorBulan);
+        Money bulanan = safe(bungaBulanan);
+        if (bulanan.isPositive()) {
+            return Money.of(bulanan.rupiah() * tenor);
+        }
+        return Money.of(Math.round(safe(pokokPinjaman).rupiah() * (bungaPersen / 100.0) * tenor));
+    }
+
+    public Money totalPelunasanSementara() {
+        return safe(pokokPinjaman).plus(totalBungaSementara());
+    }
+
+    public Money totalYangHarusDibayar() {
+        return pinjamanSementara ? totalPelunasanSementara() : totalAngsuranBulanan();
     }
 
     public String terbilang() {
@@ -66,6 +106,14 @@ public record ThermalDisbursementReceiptData(
         }
         LocalDate next = tglRealisasi.plusMonths(1);
         return INDONESIAN_MONTHS[next.getMonthValue() - 1] + " " + next.getYear();
+    }
+
+    public static String formatJatuhTempoBulan(LocalDate tglRealisasi, int tenorBulan) {
+        if (tglRealisasi == null) {
+            return "-";
+        }
+        LocalDate end = tglRealisasi.plusMonths(Math.max(1, tenorBulan));
+        return INDONESIAN_MONTHS[end.getMonthValue() - 1] + " " + end.getYear();
     }
 
     public static String formatIndonesianDate(LocalDate date) {

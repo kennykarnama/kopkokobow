@@ -172,7 +172,7 @@ public class SimulationDataSeeder implements ApplicationRunner {
         // Short-term loan (3X) disbursed May 10 -> past maturity Aug 10 in Oct 2026
         lendingService.submitAndRealizeImmediately(new SubmitLoanCmd(
                 m7.id(), LoanType.JANGKA_PENDEK, Money.of(10_000_000), LocalDate.of(FY, 5, 10),
-                3, 1.5, 0.0, 0.0, 0.0, 0.0, null, Money.ZERO,
+                3, 3.0, 0.0, 0.0, 0.0, 0.0, null, Money.ZERO,
                 AccountCode.KAS_TUNAI.code(), "Pinjaman sementara modal panen"
         ), "bendahara");
 

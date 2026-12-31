@@ -49,6 +49,8 @@ class PolicySettingsTest {
         assertEquals(100.0, p.totalShuPercent(), 0.001);
         assertEquals(0.5, p.shuPphFinalPersen());
         assertEquals(0.3, p.shuInsentifPpPersen());
+        assertEquals(1.5, p.bungaRegulerPersen());
+        assertEquals(3.0, p.bungaJangkaPendekPersen());
     }
 
     @Test

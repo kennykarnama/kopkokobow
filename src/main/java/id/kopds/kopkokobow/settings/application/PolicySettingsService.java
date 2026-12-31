@@ -29,7 +29,7 @@ public class PolicySettingsService {
                 m.getOrDefault("iuran.crpjak_mode", "EQUAL_POOL_SHARE"),
 
                 getDouble(m, "pinjaman.bunga_reguler_persen", 1.5),
-                getDouble(m, "pinjaman.bunga_jangka_pendek_persen", 1.5),
+                getDouble(m, "pinjaman.bunga_jangka_pendek_persen", 3.0),
                 m.getOrDefault("pinjaman.metode_bunga", "FLAT"),
                 getDouble(m, "pinjaman.adm_persen", 1.0),
                 getDouble(m, "pinjaman.swk_persen", 1.0),

@@ -199,7 +199,7 @@ public class PengaturanImportView extends VerticalLayout {
         h2.getStyle().set("margin", "0 0 0.75rem 0").set("font-size", "1rem");
 
         NumberField bungaReg = pctNumber("Bunga Reguler (%/bln)", p.bungaRegulerPersen());
-        NumberField bungaPendek = pctNumber("Bunga Jangka Pendek 3X/6X (%/bln)", p.bungaJangkaPendekPersen());
+        NumberField bungaPendek = pctNumber("Bunga Pinjaman Sementara / Jangka Pendek (%/bln)", p.bungaJangkaPendekPersen());
         ComboBox<String> metodeBunga = new ComboBox<>("Metode Bunga");
         metodeBunga.setItems("FLAT", "MENURUN");
         metodeBunga.setValue(p.metodeBunga());

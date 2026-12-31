@@ -385,6 +385,133 @@ class ThermalReceiptTest {
         assertEquals("I Gede Suweca", loadedLegacy.namaKetua());
     }
 
+    @Test
+    void modelKkPinjamanSementaraUsesCustomWordingOmits6And7AndAccumulatesTotal() throws Exception {
+        ThermalDisbursementReceiptData kkSem = new ThermalDisbursementReceiptData(
+                "008 / BEND. / V / 2026",
+                "PK-2026-008",
+                LocalDate.of(2026, 5, 10),
+                LocalDate.of(2026, 5, 11),
+                7,
+                "MADE SUARTA",
+                Money.of(10_000_000),
+                3,
+                "Agustus 2026",
+                Money.of(3_333_333),
+                3.0,
+                Money.of(300_000),
+                "Sumbawa Besar",
+                "I Gede Suweca",
+                "I Dewa Putu Ariyoga",
+                true
+        );
+
+        assertEquals(Money.of(900_000), kkSem.totalBungaSementara());
+        assertEquals(Money.of(10_900_000), kkSem.totalPelunasanSementara());
+        assertEquals(Money.of(10_900_000), kkSem.totalYangHarusDibayar());
+        assertEquals("Agustus 2026", ThermalDisbursementReceiptData.formatJatuhTempoBulan(LocalDate.of(2026, 5, 10), 3));
+
+        EscPosReceiptFormatter formatter = new EscPosReceiptFormatter();
+        String preview = formatter.formatDisbursementPreview(kkSem, 1);
+        assertTrue(preview.contains("1. Diberikan Pinjaman Sementara Kepada:"));
+        assertTrue(preview.contains("4. Terhitung dibayar lunas pokok pinjaman +"));
+        assertTrue(preview.contains("Agustus"));
+        assertTrue(preview.contains("2026"));
+        assertTrue(preview.contains("5. Pokok pinjaman sementara ditambah bunganya"));
+        assertTrue(preview.contains("3%"));
+        assertTrue(preview.contains("Pokok Pinjaman"));
+        assertTrue(preview.contains("10.000.000"));
+        assertTrue(preview.contains("Bunga/Jasa (3% x 3 bln)"));
+        assertTrue(preview.contains("900.000"));
+        assertTrue(preview.contains("TOTAL"));
+        assertTrue(preview.contains("10.900.000"));
+
+        assertFalse(preview.contains("6. Pokok"));
+        assertFalse(preview.contains("7. Jumlah"));
+        assertFalse(preview.contains("TOTAL / BULAN"));
+        assertFalse(preview.contains("Diberikan Pinjaman Uang/Membeli Barang"));
+        assertFalse(preview.contains("Terhitung mulai diangsur"));
+
+        for (String line : preview.split("\\R")) {
+            assertTrue(line.length() <= EscPosReceiptFormatter.WIDTH,
+                    "MODEL: KK Sementara line exceeds 48 chars (" + line.length() + "): '" + line + "'");
+        }
+
+        byte[] raw = formatter.formatDisbursementBytes(kkSem, 2, true);
+        String rawStr = new String(raw, StandardCharsets.US_ASCII);
+        assertTrue(rawStr.contains("1. Diberikan Pinjaman Sementara Kepada:"));
+        assertTrue(rawStr.contains("4. Terhitung dibayar lunas pokok pinjaman +"));
+        assertTrue(rawStr.contains("5. Pokok pinjaman sementara ditambah bunganya"));
+        assertTrue(rawStr.contains("Bunga/Jasa (3% x 3 bln)"));
+        assertTrue(rawStr.contains("10.900.000"));
+        assertFalse(rawStr.contains("6. Pokok"));
+        assertFalse(rawStr.contains("7. Jumlah"));
+        assertFalse(rawStr.contains("TOTAL / BULAN"));
+
+        // Custom input interest rate (2.5% x 2 bln)
+        ThermalDisbursementReceiptData kkCustom = new ThermalDisbursementReceiptData(
+                "009 / BEND. / V / 2026",
+                "PK-2026-009",
+                LocalDate.of(2026, 5, 10),
+                LocalDate.of(2026, 5, 11),
+                12,
+                "KOMANG AYU",
+                Money.of(10_000_000),
+                2,
+                "Juli 2026",
+                Money.of(5_000_000),
+                2.5,
+                Money.of(250_000),
+                "Sumbawa Besar",
+                "I Gede Suweca",
+                "I Dewa Putu Ariyoga",
+                true
+        );
+        String customPreview = formatter.formatDisbursementPreview(kkCustom, 1);
+        assertTrue(customPreview.contains("2,5%"));
+        assertTrue(customPreview.contains("Bunga/Jasa (2,5% x 2 bln)"));
+        assertTrue(customPreview.contains("500.000"));
+        assertTrue(customPreview.contains("10.500.000"));
+
+        // 80mm PDF export (2 pages, 80mm width)
+        PdfReportWriter pdfWriter = new PdfReportWriter();
+        byte[] pdf = pdfWriter.exportThermalDisbursement80mm(kkSem, 2);
+        assertEquals("%PDF-", new String(pdf, 0, 5, StandardCharsets.US_ASCII));
+        try (PdfReader reader = new PdfReader(pdf)) {
+            assertEquals(2, reader.getNumberOfPages());
+            assertEquals(226.77f, reader.getPageSize(1).getWidth(), 1.0f);
+        }
+
+        // ThermalPrinterService factories for JANGKA_PENDEK
+        ThermalPrinterService service = new ThermalPrinterService(formatter);
+        LoanDeductionBreakdown zeroDed = LoanDeductionBreakdown.fromPercentages(Money.of(10_000_000), 0, 0, 0, 0);
+        LoanApplication shortLoan = new LoanApplication(
+                3L, "PK-2026-015", 10L, 7, 7, "MADE SUARTA",
+                LoanType.JANGKA_PENDEK, "NEW_2026", Money.of(10_000_000),
+                LocalDate.of(2026, 5, 10), LocalDate.of(2026, 5, 10),
+                3, 3.0, Money.of(3_333_333), zeroDed, Money.of(10_000_000),
+                null, Money.ZERO, Money.ZERO, LoanStatus.BERJALAN,
+                "1101", "bendahara", "ketua", LocalDate.of(2026, 5, 10),
+                null, 200L, 201L
+        );
+        ThermalDisbursementReceiptData builtFromLoan = service.fromLoanDisbursementKk(shortLoan);
+        assertTrue(builtFromLoan.pinjamanSementara());
+        assertEquals("Agustus 2026", builtFromLoan.mulaiDiangsurBulan());
+        assertEquals(Money.of(10_900_000), builtFromLoan.totalPelunasanSementara());
+
+        ActiveLoanItem activeShort = new ActiveLoanItem(
+                4L, "PK-2026-016", "JANGKA_PENDEK", Money.of(10_000_000),
+                LocalDate.of(2026, 11, 5), 3, 3.0, Money.of(3_333_333),
+                Money.of(10_000_000), "BERJALAN"
+        );
+        ThermalDisbursementReceiptData builtFromActive = service.fromActiveLoanKk(
+                activeShort, 7, "MADE SUARTA", LocalDate.of(2026, 11, 20)
+        );
+        assertTrue(builtFromActive.pinjamanSementara());
+        assertEquals("Februari 2027", builtFromActive.mulaiDiangsurBulan());
+        assertEquals(Money.of(10_900_000), builtFromActive.totalPelunasanSementara());
+    }
+
     private static int countSequence(byte[] haystack, byte[] needle) {
         int count = 0;
         int idx = 0;

@@ -688,15 +688,29 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         Money net = pokok.minus(d.totalPotongan()).minus(topupPokok).minus(topupBunga);
 
         summaryLines.removeAll();
-        summaryLines.add(
-                summaryRow("Pokok Pinjaman (Gross)", pokok.formatRupiah(), "var(--kop-text)", true),
-                summaryRow("Cicilan Pokok / bln (" + tenor + "X)", atb.formatRupiah(), "var(--kop-muted)", false),
-                summaryRow("Bunga / bln (" + bungaPct + "%)", bungaBln.formatRupiah(), "var(--kop-muted)", false),
-                new Hr(),
-                summaryRow("SWK (" + d.swkPersen() + "%)", "− " + d.potonganSwk().formatRupiah(), "var(--kop-text)", false),
-                summaryRow("Asuransi Pinj. Uang (" + d.asuransiPersen() + "%)", "− " + d.potonganAsuransi().formatRupiah(), "var(--kop-text)", false),
-                summaryRow("Administrasi Pinjaman (" + d.admPersen() + "%)", "− " + d.potonganAdm().formatRupiah(), "var(--kop-text)", false)
-        );
+        if (loanTypeCombo.getValue() == LoanType.JANGKA_PENDEK) {
+            Money totalBunga = Money.of(bungaBln.rupiah() * tenor);
+            summaryLines.add(
+                    summaryRow("Pokok Pinjaman (Gross)", pokok.formatRupiah(), "var(--kop-text)", true),
+                    summaryRow("Bunga / bln (" + bungaPct + "%)", bungaBln.formatRupiah(), "var(--kop-muted)", false),
+                    summaryRow("Total Bunga (" + tenor + " bln)", totalBunga.formatRupiah(), "var(--kop-muted)", false),
+                    summaryRow("Total Pelunasan (" + tenor + " bln)", pokok.plus(totalBunga).formatRupiah(), "var(--kop-text)", true),
+                    new Hr(),
+                    summaryRow("SWK (" + d.swkPersen() + "%)", "− " + d.potonganSwk().formatRupiah(), "var(--kop-text)", false),
+                    summaryRow("Asuransi Pinj. Uang (" + d.asuransiPersen() + "%)", "− " + d.potonganAsuransi().formatRupiah(), "var(--kop-text)", false),
+                    summaryRow("Administrasi Pinjaman (" + d.admPersen() + "%)", "− " + d.potonganAdm().formatRupiah(), "var(--kop-text)", false)
+            );
+        } else {
+            summaryLines.add(
+                    summaryRow("Pokok Pinjaman (Gross)", pokok.formatRupiah(), "var(--kop-text)", true),
+                    summaryRow("Cicilan Pokok / bln (" + tenor + "X)", atb.formatRupiah(), "var(--kop-muted)", false),
+                    summaryRow("Bunga / bln (" + bungaPct + "%)", bungaBln.formatRupiah(), "var(--kop-muted)", false),
+                    new Hr(),
+                    summaryRow("SWK (" + d.swkPersen() + "%)", "− " + d.potonganSwk().formatRupiah(), "var(--kop-text)", false),
+                    summaryRow("Asuransi Pinj. Uang (" + d.asuransiPersen() + "%)", "− " + d.potonganAsuransi().formatRupiah(), "var(--kop-text)", false),
+                    summaryRow("Administrasi Pinjaman (" + d.admPersen() + "%)", "− " + d.potonganAdm().formatRupiah(), "var(--kop-text)", false)
+            );
+        }
         summaryLines.add(summaryRow("Total Potongan (" + d.totalPersen() + "%)", "− " + d.totalPotongan().formatRupiah(), "var(--kop-warning)", true));
 
         if (topupPk != null) {

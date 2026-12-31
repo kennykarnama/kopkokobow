@@ -340,7 +340,9 @@ public class EscPosReceiptFormatter {
 
         writeln(out, LINE_EQ);
         write(out, CMD_BOLD_ON);
-        writeln(out, pairLine("   TOTAL / BULAN", "Rp. " + data.totalAngsuranBulanan().formatPlain()));
+        String totalLabel = data.pinjamanSementara() ? "   TOTAL" : "   TOTAL / BULAN";
+        Money totalAmount = data.totalYangHarusDibayar();
+        writeln(out, pairLine(totalLabel, "Rp. " + totalAmount.formatPlain()));
         write(out, CMD_BOLD_OFF);
         writeln(out, LINE_EQ);
 
@@ -405,7 +407,9 @@ public class EscPosReceiptFormatter {
         sb.append(LINE_DASH).append('\n');
         appendDisbursementItems(sb, data);
         sb.append(LINE_EQ).append('\n');
-        sb.append(pairLine("   TOTAL / BULAN", "Rp. " + data.totalAngsuranBulanan().formatPlain())).append('\n');
+        String totalLabel = data.pinjamanSementara() ? "   TOTAL" : "   TOTAL / BULAN";
+        Money totalAmount = data.totalYangHarusDibayar();
+        sb.append(pairLine(totalLabel, "Rp. " + totalAmount.formatPlain())).append('\n');
         sb.append(LINE_EQ).append('\n');
     }
 
@@ -433,12 +437,47 @@ public class EscPosReceiptFormatter {
         Money pokok = safeMoney(d.pokokPinjaman());
         Money angsPokok = safeMoney(d.angsuranPokok());
         Money bunga = safeMoney(d.bungaBulanan());
-        String mulai = nonBlank(d.mulaiDiangsurBulan(),
-                ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(d.tglPembayaran()));
+        String bulanAcuan = nonBlank(d.mulaiDiangsurBulan(),
+                d.pinjamanSementara()
+                        ? ThermalDisbursementReceiptData.formatJatuhTempoBulan(d.tglPembayaran(), d.tenorBulan())
+                        : ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(d.tglPembayaran()));
         String pctStr = ThermalDisbursementReceiptData.formatPercentPlain(d.bungaPersen());
         String penerimaLine = d.noAnggota() > 0
                 ? String.format("#%03d %s", d.noAnggota(), sanitize(nonBlank(d.namaAnggota(), "-")))
                 : sanitize(nonBlank(d.namaAnggota(), "-"));
+
+        if (d.pinjamanSementara()) {
+            for (String line : wrap("1. Diberikan Pinjaman Sementara Kepada:", WIDTH)) {
+                sb.append(line).append('\n');
+            }
+            for (String line : wrap(penerimaLine, WIDTH - 3)) {
+                sb.append("   ").append(line).append('\n');
+            }
+
+            sb.append(kvLine("2. Banyaknya Uang", "Rp. " + pokok.formatPlain())).append('\n');
+            List<String> terbLines = wrap(d.terbilang(), WIDTH - 14);
+            for (int i = 0; i < terbLines.size(); i++) {
+                String prefix = (i == 0) ? "   Terbilang: " : "              ";
+                sb.append(clampLine(prefix + terbLines.get(i))).append('\n');
+            }
+
+            sb.append("3. Untuk Pembayaran :\n");
+            for (String line : wrap("Atas pinjaman uang dan atau membeli barang selama : " + d.tenorBulan() + " bulan", WIDTH - 3)) {
+                sb.append("   ").append(line).append('\n');
+            }
+
+            for (String line : wrap("4. Terhitung dibayar lunas pokok pinjaman + bunga / jasa pinjaman pada bulan : " + bulanAcuan, WIDTH)) {
+                sb.append(line).append('\n');
+            }
+
+            int tenor = Math.max(1, d.tenorBulan());
+            for (String line : wrap("5. Pokok pinjaman sementara ditambah bunganya tiap bulan " + pctStr + "% :", WIDTH)) {
+                sb.append(line).append('\n');
+            }
+            sb.append(pairLine("   Pokok Pinjaman", "Rp. " + pokok.formatPlain())).append('\n');
+            sb.append(pairLine("   Bunga/Jasa (" + pctStr + "% x " + tenor + " bln)", "Rp. " + d.totalBungaSementara().formatPlain())).append('\n');
+            return;
+        }
 
         for (String line : wrap("1. Diberikan Pinjaman Uang/Membeli Barang Kepada:", WIDTH)) {
             sb.append(line).append('\n');
@@ -459,7 +498,7 @@ public class EscPosReceiptFormatter {
             sb.append("   ").append(line).append('\n');
         }
 
-        for (String line : wrap("4. Terhitung mulai diangsur Pokok Pinjaman + Bunga/Jasa Pinjaman Bulan : " + mulai, WIDTH)) {
+        for (String line : wrap("4. Terhitung mulai diangsur Pokok Pinjaman + Bunga/Jasa Pinjaman Bulan : " + bulanAcuan, WIDTH)) {
             sb.append(line).append('\n');
         }
 

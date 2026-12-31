@@ -123,6 +123,7 @@ public class ThermalReceiptDialog extends Dialog {
             kkLoanCombo.setItemLabelGenerator(d ->
                     (d.noPk() == null || d.noPk().isBlank() ? d.noSurat() : d.noPk())
                             + " — Pokok " + d.pokokPinjaman().formatRupiah()
+                            + (d.pinjamanSementara() ? " [Sementara]" : "")
             );
             kkLoanCombo.setValue(safeKkList.getFirst());
             kkLoanCombo.setWidthFull();

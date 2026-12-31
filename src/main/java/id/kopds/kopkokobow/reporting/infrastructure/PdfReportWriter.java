@@ -3370,8 +3370,10 @@ public class PdfReportWriter {
             Money pokok = data.pokokPinjaman() == null ? Money.ZERO : data.pokokPinjaman();
             Money angsPokok = data.angsuranPokok() == null ? Money.ZERO : data.angsuranPokok();
             Money bunga = data.bungaBulanan() == null ? Money.ZERO : data.bungaBulanan();
-            String mulai = safeStr(data.mulaiDiangsurBulan()).isBlank()
-                    ? ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(data.tglPembayaran())
+            String bulanAcuan = safeStr(data.mulaiDiangsurBulan()).isBlank()
+                    ? (data.pinjamanSementara()
+                            ? ThermalDisbursementReceiptData.formatJatuhTempoBulan(data.tglPembayaran(), data.tenorBulan())
+                            : ThermalDisbursementReceiptData.formatMulaiDiangsurBulan(data.tglPembayaran()))
                     : data.mulaiDiangsurBulan().trim();
             String pctStr = ThermalDisbursementReceiptData.formatPercentPlain(data.bungaPersen());
             String kota = safeStr(data.kotaTtd()).isBlank() ? "Sumbawa Besar" : data.kotaTtd().trim();
@@ -3427,37 +3429,59 @@ public class PdfReportWriter {
                 div2.setSpacingAfter(2f);
                 doc.add(div2);
 
-                addKkLine(doc, "1. Diberikan Pinjaman Uang/Membeli Barang Kepada:", fSmall, 0f, 1f);
-                addKkLine(doc, "   " + penerima, fSmallBold, 0f, 2f);
+                if (data.pinjamanSementara()) {
+                    addKkLine(doc, "1. Diberikan Pinjaman Sementara Kepada:", fSmall, 0f, 1f);
+                    addKkLine(doc, "   " + penerima, fSmallBold, 0f, 2f);
 
-                PdfPTable amtTbl = new PdfPTable(new float[]{4.5f, 5.5f});
-                amtTbl.setWidthPercentage(100);
-                addThermalMeta(amtTbl, "2. Banyaknya Uang", "Rp. " + pokok.formatPlain(), fSmall, fSmallBold);
-                addThermalMeta(amtTbl, "   Terbilang", data.terbilang(), fSmall, fSmall);
-                doc.add(amtTbl);
+                    PdfPTable amtTbl = new PdfPTable(new float[]{4.5f, 5.5f});
+                    amtTbl.setWidthPercentage(100);
+                    addThermalMeta(amtTbl, "2. Banyaknya Uang", "Rp. " + pokok.formatPlain(), fSmall, fSmallBold);
+                    addThermalMeta(amtTbl, "   Terbilang", data.terbilang(), fSmall, fSmall);
+                    doc.add(amtTbl);
 
-                addKkLine(doc, "3. Untuk Pembayaran :", fSmall, 2f, 0.5f);
-                addKkLine(doc, "   Atas pinjaman uang dan atau membeli barang selama : " + data.tenorBulan() + " bulan", fSmall, 0f, 2f);
-                addKkLine(doc, "4. Terhitung mulai diangsur Pokok Pinjaman + Bunga/Jasa Pinjaman Bulan : " + mulai, fSmall, 0f, 2f);
-                addKkLine(doc, "5. Pokok Pinjaman Uang Rp. " + pokok.formatPlain() + " dibagi " + data.tenorBulan() + " bulan,", fSmall, 0f, 0.5f);
-                PdfPTable p5 = new PdfPTable(new float[]{5.8f, 4.2f});
-                p5.setWidthPercentage(100);
-                addThermalPair(p5, "   Angsuran Pokok", "Rp. " + angsPokok.formatPlain(), fSmall, fSmallBold);
-                doc.add(p5);
+                    addKkLine(doc, "3. Untuk Pembayaran :", fSmall, 2f, 0.5f);
+                    addKkLine(doc, "   Atas pinjaman uang dan atau membeli barang selama : " + data.tenorBulan() + " bulan", fSmall, 0f, 2f);
+                    addKkLine(doc, "4. Terhitung dibayar lunas pokok pinjaman + bunga / jasa pinjaman pada bulan : " + bulanAcuan, fSmall, 0f, 2f);
+                    addKkLine(doc, "5. Pokok pinjaman sementara ditambah bunganya tiap bulan " + pctStr + "% :", fSmall, 0f, 0.5f);
+                    PdfPTable p5 = new PdfPTable(new float[]{5.8f, 4.2f});
+                    p5.setWidthPercentage(100);
+                    addThermalPair(p5, "   Pokok Pinjaman", "Rp. " + pokok.formatPlain(), fSmall, fSmallBold);
+                    addThermalPair(p5, "   Bunga/Jasa (" + pctStr + "% x " + Math.max(1, data.tenorBulan()) + " bln)",
+                            "Rp. " + data.totalBungaSementara().formatPlain(), fSmall, fSmallBold);
+                    doc.add(p5);
+                } else {
+                    addKkLine(doc, "1. Diberikan Pinjaman Uang/Membeli Barang Kepada:", fSmall, 0f, 1f);
+                    addKkLine(doc, "   " + penerima, fSmallBold, 0f, 2f);
 
-                addKkLine(doc, "6. Pokok Pinjaman Uang Rp. " + pokok.formatPlain() + " dikali " + pctStr + " per %,", fSmall, 2f, 0.5f);
-                PdfPTable p6 = new PdfPTable(new float[]{5.8f, 4.2f});
-                p6.setWidthPercentage(100);
-                addThermalPair(p6, "   Bunga/Jasa", "Rp. " + bunga.formatPlain(), fSmall, fSmallBold);
-                doc.add(p6);
+                    PdfPTable amtTbl = new PdfPTable(new float[]{4.5f, 5.5f});
+                    amtTbl.setWidthPercentage(100);
+                    addThermalMeta(amtTbl, "2. Banyaknya Uang", "Rp. " + pokok.formatPlain(), fSmall, fSmallBold);
+                    addThermalMeta(amtTbl, "   Terbilang", data.terbilang(), fSmall, fSmall);
+                    doc.add(amtTbl);
 
-                Paragraph div3 = new Paragraph("-".repeat(52), fAddr);
-                div3.setAlignment(Element.ALIGN_CENTER);
-                div3.setSpacingBefore(2f);
-                div3.setSpacingAfter(2f);
-                doc.add(div3);
+                    addKkLine(doc, "3. Untuk Pembayaran :", fSmall, 2f, 0.5f);
+                    addKkLine(doc, "   Atas pinjaman uang dan atau membeli barang selama : " + data.tenorBulan() + " bulan", fSmall, 0f, 2f);
+                    addKkLine(doc, "4. Terhitung mulai diangsur Pokok Pinjaman + Bunga/Jasa Pinjaman Bulan : " + bulanAcuan, fSmall, 0f, 2f);
+                    addKkLine(doc, "5. Pokok Pinjaman Uang Rp. " + pokok.formatPlain() + " dibagi " + data.tenorBulan() + " bulan,", fSmall, 0f, 0.5f);
+                    PdfPTable p5 = new PdfPTable(new float[]{5.8f, 4.2f});
+                    p5.setWidthPercentage(100);
+                    addThermalPair(p5, "   Angsuran Pokok", "Rp. " + angsPokok.formatPlain(), fSmall, fSmallBold);
+                    doc.add(p5);
 
-                addKkLine(doc, "7. Jumlah yang harus dibayar setiap bulan sampai lunas :", fSmall, 0f, 2f);
+                    addKkLine(doc, "6. Pokok Pinjaman Uang Rp. " + pokok.formatPlain() + " dikali " + pctStr + " per %,", fSmall, 2f, 0.5f);
+                    PdfPTable p6 = new PdfPTable(new float[]{5.8f, 4.2f});
+                    p6.setWidthPercentage(100);
+                    addThermalPair(p6, "   Bunga/Jasa", "Rp. " + bunga.formatPlain(), fSmall, fSmallBold);
+                    doc.add(p6);
+
+                    Paragraph div3 = new Paragraph("-".repeat(52), fAddr);
+                    div3.setAlignment(Element.ALIGN_CENTER);
+                    div3.setSpacingBefore(2f);
+                    div3.setSpacingAfter(2f);
+                    doc.add(div3);
+
+                    addKkLine(doc, "7. Jumlah yang harus dibayar setiap bulan sampai lunas :", fSmall, 0f, 2f);
+                }
 
                 Paragraph div4 = new Paragraph("=".repeat(46), fAddr);
                 div4.setAlignment(Element.ALIGN_CENTER);
@@ -3466,7 +3490,11 @@ public class PdfReportWriter {
 
                 PdfPTable tot = new PdfPTable(new float[]{5.0f, 5.0f});
                 tot.setWidthPercentage(100);
-                addThermalPair(tot, "TOTAL / BULAN", "Rp. " + data.totalAngsuranBulanan().formatPlain(), fTotal, fTotal);
+                if (data.pinjamanSementara()) {
+                    addThermalPair(tot, "TOTAL", "Rp. " + data.totalPelunasanSementara().formatPlain(), fTotal, fTotal);
+                } else {
+                    addThermalPair(tot, "TOTAL / BULAN", "Rp. " + data.totalAngsuranBulanan().formatPlain(), fTotal, fTotal);
+                }
                 doc.add(tot);
 
                 Paragraph div5 = new Paragraph("=".repeat(46), fAddr);
