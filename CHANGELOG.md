@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.12.0](https://github.com/kennykarnama/kopkokobow/compare/v1.11.0...v1.12.0) (2027-01-02)
+
+### Features
+
+* **ui:** format rupiah amount inputs live as 18.000.000,- ([b0e73df](https://github.com/kennykarnama/kopkokobow/commit/b0e73df298d1c46c9b90198ea91c76efa4db865c))
+
 ## [1.11.0](https://github.com/kennykarnama/kopkokobow/compare/v1.10.0...v1.11.0) (2027-01-02)
 
 ### Features
