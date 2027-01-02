@@ -81,6 +81,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 
 @Route(value = "kas", layout = MainLayout.class)
 @PageTitle("Kas & Komparador | Koperasi DHS")
@@ -124,6 +125,7 @@ public class KasKomparadorView extends VerticalLayout {
     private List<KomparadorTranche> currentTranches = List.of();
     private final Map<Long, TrancheDraft> drafts = new LinkedHashMap<>();
     private Runnable onDataChanged;
+    private Consumer<LocalDate> onInputDateChanged;
 
     // Treasury Tab 2: Mutasi Bank BRI
     private final Div kpiKasVal = new Div("Rp 0");
@@ -201,6 +203,16 @@ public class KasKomparadorView extends VerticalLayout {
         removeClassName("kop-page");
     }
 
+    public void setOnInputDateChanged(Consumer<LocalDate> onInputDateChanged) {
+        this.onInputDateChanged = onInputDateChanged;
+    }
+
+    private void notifyInputDate(LocalDate d) {
+        if (onInputDateChanged != null && d != null) {
+            onInputDateChanged.accept(d);
+        }
+    }
+
     public void refreshData() {
         refreshAll();
         refreshTreasury();
@@ -267,6 +279,7 @@ public class KasKomparadorView extends VerticalLayout {
 
         payDatePicker.setValue(LocalDate.now());
         payDatePicker.setWidth("160px");
+        payDatePicker.addValueChangeListener(e -> notifyInputDate(e.getValue()));
 
         cashMethodCombo.setItems("Kas Tunai", "Bank BRI");
         cashMethodCombo.setValue("Kas Tunai");
@@ -684,6 +697,7 @@ public class KasKomparadorView extends VerticalLayout {
         DatePicker tglPicker = new DatePicker("Tanggal Terima");
         tglPicker.setValue(LocalDate.now());
         tglPicker.setWidthFull();
+        tglPicker.addValueChangeListener(e -> notifyInputDate(e.getValue()));
 
         ComboBox<String> cashCombo = new ComboBox<>("Diterima Via");
         cashCombo.setItems("Kas Tunai", "Bank BRI");
@@ -1086,6 +1100,7 @@ public class KasKomparadorView extends VerticalLayout {
         DatePicker tglPicker = new DatePicker("Tanggal Mutasi");
         tglPicker.setValue(LocalDate.now());
         tglPicker.setWidthFull();
+        tglPicker.addValueChangeListener(e -> notifyInputDate(e.getValue()));
 
         TextField descField = new TextField("Keterangan (Opsional)");
         descField.setPlaceholder("Mis. Setoran tunai iuran bulanan ke BRI");
@@ -1229,6 +1244,7 @@ public class KasKomparadorView extends VerticalLayout {
         DatePicker tglPicker = new DatePicker("Tanggal Transaksi");
         tglPicker.setValue(LocalDate.now());
         tglPicker.setWidthFull();
+        tglPicker.addValueChangeListener(e -> notifyInputDate(e.getValue()));
 
         TextField uraianField = new TextField("Uraian / Keterangan");
         uraianField.setPlaceholder("Mis. ATK & fotokopi rapat bulanan / santunan sosial...");

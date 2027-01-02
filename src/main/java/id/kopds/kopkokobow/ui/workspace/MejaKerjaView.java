@@ -38,6 +38,7 @@ import id.kopds.kopkokobow.shared.application.ProfilePhotoService;
 import id.kopds.kopkokobow.treasury.application.TreasuryService;
 import id.kopds.kopkokobow.ui.anggota.AnggotaView;
 import id.kopds.kopkokobow.ui.components.BundelBulananDialog;
+import id.kopds.kopkokobow.ui.components.KasPeriodeCrossCheckBar;
 import id.kopds.kopkokobow.ui.kas.KasKomparadorView;
 import id.kopds.kopkokobow.ui.kontrol.KontrolHutangPanel;
 import id.kopds.kopkokobow.ui.kontrol.KontrolWajibPanel;
@@ -101,6 +102,7 @@ public class MejaKerjaView extends VerticalLayout {
     private final Span kpiHutangVal = new Span("0 Belum");
     private final Div neracaChip = new Div();
     private final Span kpiNeracaVal = new Span("✓ Seimbang");
+    private final KasPeriodeCrossCheckBar kasPeriodeBar;
 
     private final Span kontrolTabBadge = new Span();
     private final Button pillWajib = new Button();
@@ -172,6 +174,9 @@ public class MejaKerjaView extends VerticalLayout {
         UserRole role = currentRole();
         this.monitorOnly = (role == UserRole.SEKRETARIS || role == UserRole.PENGAWAS);
         this.refMonth = (FISCAL_YEAR == LocalDate.now().getYear()) ? LocalDate.now().getMonthValue() : 12;
+        this.kasPeriodeBar = new KasPeriodeCrossCheckBar(
+                reportingService, bundleService, governanceService, !monitorOnly, currentActor(), FISCAL_YEAR, refMonth
+        );
 
         addClassName("kop-page");
         setSpacing(true);
@@ -183,6 +188,7 @@ public class MejaKerjaView extends VerticalLayout {
         }
 
         add(buildTopKpiStrip());
+        add(kasPeriodeBar);
 
         tabs.setWidthFull();
         tabs.addClassName("no-print");
@@ -326,6 +332,7 @@ public class MejaKerjaView extends VerticalLayout {
                         membershipService, loketService, thermalPrinterService, pdfWriter, authContext
                 );
                 loketView.enableEmbeddedMode(this::refreshKpisAndBadges);
+                loketView.setOnInputDateChanged(kasPeriodeBar::syncToDate);
             }
             tabBody.add(loketView);
         } else if (selected == tabKontrol) {
@@ -338,6 +345,7 @@ public class MejaKerjaView extends VerticalLayout {
                         komparadorService, treasuryService, policyService, userRepository, authContext, pdfWriter, attachmentService
                 );
                 kasView.enableEmbeddedMode(this::refreshKpisAndBadges);
+                kasView.setOnInputDateChanged(kasPeriodeBar::syncToDate);
             } else {
                 kasView.refreshData();
             }
@@ -421,6 +429,7 @@ public class MejaKerjaView extends VerticalLayout {
                         thermalPrinterService, pdfWriter, userRepository, authContext
                 );
                 pinjamanView.enableEmbeddedMode(this::jumpToLoketMember, this::refreshKpisAndBadges);
+                pinjamanView.setOnInputDateChanged(kasPeriodeBar::syncToDate);
             }
             tabBody.add(pinjamanView);
         } else {
@@ -503,6 +512,7 @@ public class MejaKerjaView extends VerticalLayout {
         kontrolTabBadge.setText(String.valueOf(totalUnpaid));
         kontrolTabBadge.setVisible(totalUnpaid > 0);
         updateKontrolPillLabels();
+        kasPeriodeBar.refresh();
     }
 
     private String currentActor() {

@@ -57,6 +57,7 @@ import id.kopds.kopkokobow.reporting.infrastructure.ThermalPrinterService;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.shared.domain.PageResult;
 import id.kopds.kopkokobow.ui.components.LoanApplicationFormDialog;
+import id.kopds.kopkokobow.ui.components.MemberSuggestionHelper;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog.DefaultSlipTab;
@@ -67,6 +68,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 @Route(value = "pinjaman", layout = MainLayout.class)
@@ -90,13 +92,13 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
 
     // Tab 1: Pengajuan Baru
     private final ComboBox<MemberSearchBy> formSearchBy = new ComboBox<>();
-    private final TextField formSearchField = new TextField();
     private final ComboBox<Member> formQuickSelect = new ComboBox<>();
     private final Div formWorkspace = new Div();
     private Member selectedMember;
     private List<LoanApplication> memberActiveLoans = List.of();
     private IntConsumer onOpenLoket;
     private Runnable onDataChanged;
+    private Consumer<LocalDate> onInputDateChanged;
 
     private ComboBox<LoanType> loanTypeCombo;
     private NumberField pokokField;
@@ -185,12 +187,14 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         removeClassName("kop-page");
     }
 
+    public void setOnInputDateChanged(Consumer<LocalDate> onInputDateChanged) {
+        this.onInputDateChanged = onInputDateChanged;
+    }
+
     public void selectMemberByNo(int noAnggota) {
         tabs.setSelectedTab(tabPengajuan);
         membershipService.findByNoAnggota(noAnggota).ifPresent(m -> {
             formSearchBy.setValue(MemberSearchBy.NO_ANGGOTA);
-            formSearchField.setValue(String.valueOf(noAnggota));
-            formQuickSelect.setItems(List.of(m));
             formQuickSelect.setValue(m);
             selectMemberForLoan(m);
         });
@@ -205,8 +209,6 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
                 membershipService.findByNoAnggota(Integer.parseInt(raw)).ifPresent(m -> {
                     tabs.setSelectedTab(tabPengajuan);
                     formSearchBy.setValue(MemberSearchBy.NO_ANGGOTA);
-                    formSearchField.setValue(raw);
-                    formQuickSelect.setItems(List.of(m));
                     formQuickSelect.setValue(m);
                     selectMemberForLoan(m);
                 });
@@ -230,51 +232,32 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         formSearchBy.setValue(MemberSearchBy.NAMA);
         formSearchBy.setWidth("145px");
 
-        formSearchField.setPlaceholder("Ketik nama anggota...");
-        formSearchField.setPrefixComponent(VaadinIcon.SEARCH.create());
-        formSearchField.setClearButtonVisible(true);
-        formSearchField.setWidth("250px");
-        formSearchField.setValueChangeMode(ValueChangeMode.EAGER);
-        formSearchField.setValueChangeTimeout(200);
-
-        formQuickSelect.setPlaceholder("Pilih anggota aktif...");
-        formQuickSelect.setItemLabelGenerator(m -> "#" + m.noAnggota().formatted()
-                + (m.noUrut() != null ? " (Urut " + m.noUrut() + ")" : "")
-                + " — " + m.nama());
         formQuickSelect.setWidthFull();
-        formQuickSelect.getStyle().set("min-width", "240px");
-
-        Runnable doSearch = () -> {
-            MemberSearchBy mode = formSearchBy.getValue() == null ? MemberSearchBy.NAMA : formSearchBy.getValue();
-            List<Member> found = membershipService.searchMembers(
-                    formSearchField.getValue(), mode, MemberStatus.AKTIF, 1, 25
-            ).items();
-            formQuickSelect.setItems(found);
-            if (found.size() == 1 && formSearchField.getValue() != null && !formSearchField.getValue().isBlank()) {
-                formQuickSelect.setValue(found.getFirst());
-                selectMemberForLoan(found.getFirst());
-            }
-        };
+        formQuickSelect.getStyle().set("min-width", "260px");
+        MemberSuggestionHelper.configureMemberAutocomplete(
+                formQuickSelect,
+                () -> formSearchBy.getValue() == null ? MemberSearchBy.NAMA : formSearchBy.getValue(),
+                membershipService
+        );
 
         formSearchBy.addValueChangeListener(e -> {
             MemberSearchBy mode = e.getValue() == null ? MemberSearchBy.NAMA : e.getValue();
-            formSearchField.setPlaceholder(switch (mode) {
-                case NO_URUT -> "No. Urut persis (mis. 1)...";
-                case NO_ANGGOTA -> "No. Anggota persis (mis. 001)...";
-                case NAMA -> "Ketik nama anggota...";
-            });
-            doSearch.run();
+            formQuickSelect.setPlaceholder(MemberSuggestionHelper.placeholderFor(mode));
+            formQuickSelect.getDataProvider().refreshAll();
         });
-        formSearchField.addValueChangeListener(e -> doSearch.run());
         formQuickSelect.addValueChangeListener(e -> {
-            if (e.isFromClient() && e.getValue() != null) {
+            if (!e.isFromClient()) {
+                return;
+            }
+            if (e.getValue() != null) {
                 selectMemberForLoan(e.getValue());
+            } else {
+                this.selectedMember = null;
+                renderEmptyFormState();
             }
         });
 
-        formQuickSelect.setItems(membershipService.searchMembers("", MemberSearchBy.NAMA, MemberStatus.AKTIF, 1, 25).items());
-
-        HorizontalLayout row = new HorizontalLayout(formSearchBy, formSearchField, formQuickSelect);
+        HorizontalLayout row = new HorizontalLayout(formSearchBy, formQuickSelect);
         row.setWidthFull();
         row.setSpacing(true);
         row.setAlignItems(Alignment.CENTER);
@@ -389,6 +372,11 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         tanggalPicker.setValue(LocalDate.now());
         tanggalPicker.setWidthFull();
         tanggalPicker.getStyle().set("min-width", "0");
+        tanggalPicker.addValueChangeListener(e -> {
+            if (onInputDateChanged != null && e.getValue() != null) {
+                onInputDateChanged.accept(e.getValue());
+            }
+        });
 
         cashMethodCombo = new ComboBox<>("Sumber Dana Pencairan");
         cashMethodCombo.setItems("Kas Tunai", "Bank BRI");

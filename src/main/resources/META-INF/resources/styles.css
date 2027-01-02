@@ -657,6 +657,165 @@ vaadin-connection-indicator .v-status-message {
     display: none !important;
 }
 
+/* Live Kas Masuk / Keluar period cross-check bar on Meja Kerja */
+.kop-kas-period-bar {
+    width: 100%;
+    background: var(--kop-surface);
+    border: 1px solid var(--kop-border);
+    border-radius: 10px;
+    padding: 0.55rem 0.85rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    box-sizing: border-box;
+    margin-bottom: 0.1rem;
+}
+
+.kop-kas-period-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem 1rem;
+    width: 100%;
+}
+
+.kop-kas-period-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.kop-kas-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.15rem;
+    flex: 1 1 auto;
+}
+
+.kop-kas-metric {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.18;
+    padding-left: 0.65rem;
+    border-left: 3px solid var(--kop-border);
+}
+
+.kop-kas-metric.masuk {
+    border-left-color: #059669;
+}
+
+.kop-kas-metric.keluar {
+    border-left-color: #d97706;
+}
+
+.kop-kas-metric.net {
+    border-left-color: #1e3a8a;
+}
+
+.kop-kas-metric-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: var(--kop-muted);
+    text-transform: uppercase;
+}
+
+.kop-kas-metric-val {
+    font-size: 0.96rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: var(--kop-text);
+}
+
+.kop-kas-metric-sub {
+    font-size: 0.7rem;
+    color: var(--kop-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.kop-kas-period-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-left: auto;
+}
+
+.kop-kas-breakdown-wrap {
+    margin-top: 0.7rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--kop-border);
+}
+
+.kop-kas-breakdown-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-top: 0.45rem;
+}
+
+@media (max-width: 900px) {
+    .kop-kas-breakdown-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.kop-kas-breakdown-col {
+    background: #f8fafc;
+    border: 1px solid var(--kop-border);
+    border-radius: 8px;
+    padding: 0.65rem 0.85rem;
+}
+
+.kop-kas-breakdown-title {
+    font-size: 0.76rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    margin-bottom: 0.4rem;
+}
+
+.kop-kas-breakdown-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.2rem 0;
+    font-size: 0.8rem;
+    border-bottom: 1px dashed #e2e8f0;
+    font-variant-numeric: tabular-nums;
+}
+
+.kop-kas-breakdown-row:last-child {
+    border-bottom: none;
+}
+
+.kop-kas-breakdown-total {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 0.4rem;
+    padding-top: 0.4rem;
+    border-top: 2px solid #cbd5e1;
+    font-size: 0.86rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.kop-kas-crosscheck-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-top: 0.65rem;
+    padding: 0.5rem 0.7rem;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 8px;
+    font-size: 0.78rem;
+    color: #1e3a8a;
+}
+
 @media print {
     html, body {
         height: auto !important;

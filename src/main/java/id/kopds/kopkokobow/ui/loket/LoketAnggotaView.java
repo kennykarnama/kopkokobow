@@ -20,7 +20,6 @@ import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.textfield.NumberField;
 import com.vaadin.flow.component.textfield.TextField;
-import com.vaadin.flow.data.value.ValueChangeMode;
 import com.vaadin.flow.router.BeforeEnterEvent;
 import com.vaadin.flow.router.BeforeEnterObserver;
 import com.vaadin.flow.router.PageTitle;
@@ -45,6 +44,7 @@ import id.kopds.kopkokobow.shared.domain.DomainException;
 import id.kopds.kopkokobow.shared.domain.Money;
 import id.kopds.kopkokobow.ui.components.LiveReceiptCard;
 import id.kopds.kopkokobow.ui.components.LiveReceiptCard.ReceiptLoanLine;
+import id.kopds.kopkokobow.ui.components.MemberSuggestionHelper;
 import id.kopds.kopkokobow.ui.components.ProfileAvatar;
 import id.kopds.kopkokobow.ui.components.RapelMonthStrip;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
@@ -58,6 +58,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 @Route(value = "loket", layout = MainLayout.class)
 @PageTitle("Loket Harian | Koperasi DHS")
@@ -73,7 +74,6 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
     private final transient AuthenticationContext authContext;
 
     private final ComboBox<MemberSearchBy> searchBy = new ComboBox<>();
-    private final TextField searchField = new TextField();
     private final ComboBox<Member> quickSelect = new ComboBox<>();
 
     private final Div workspaceArea = new Div();
@@ -81,6 +81,7 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
 
     private LoketMemberContext currentCtx;
     private Runnable onDataChanged;
+    private Consumer<LocalDate> onInputDateChanged;
     private RapelMonthStrip rapelStrip;
     private LiveReceiptCard receiptCard;
     private DatePicker payDatePicker;
@@ -123,11 +124,13 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         removeClassName("kop-page");
     }
 
+    public void setOnInputDateChanged(Consumer<LocalDate> onInputDateChanged) {
+        this.onInputDateChanged = onInputDateChanged;
+    }
+
     public void selectMemberByNo(int noAnggota) {
         membershipService.findByNoAnggota(noAnggota).ifPresent(m -> {
             searchBy.setValue(MemberSearchBy.NO_ANGGOTA);
-            searchField.setValue(String.valueOf(noAnggota));
-            quickSelect.setItems(List.of(m));
             quickSelect.setValue(m);
             loadMember(m.id());
         });
@@ -156,52 +159,32 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         searchBy.setValue(MemberSearchBy.NAMA);
         searchBy.setWidth("145px");
 
-        searchField.setPlaceholder("Ketik nama anggota...");
-        searchField.setPrefixComponent(VaadinIcon.SEARCH.create());
-        searchField.setClearButtonVisible(true);
-        searchField.setWidth("250px");
-        searchField.setValueChangeMode(ValueChangeMode.EAGER);
-        searchField.setValueChangeTimeout(200);
-
-        quickSelect.setPlaceholder("Pilih anggota...");
-        quickSelect.setItemLabelGenerator(m -> "#" + m.noAnggota().formatted()
-                + (m.noUrut() != null ? " (Urut " + m.noUrut() + ")" : "")
-                + " — " + m.nama());
         quickSelect.setWidthFull();
-        quickSelect.getStyle().set("min-width", "240px");
-
-        Runnable doSearch = () -> {
-            MemberSearchBy mode = searchBy.getValue() == null ? MemberSearchBy.NAMA : searchBy.getValue();
-            List<Member> found = membershipService.searchMembers(
-                    searchField.getValue(), mode, MemberStatus.AKTIF, 1, 25
-            ).items();
-            quickSelect.setItems(found);
-            if (found.size() == 1 && searchField.getValue() != null && !searchField.getValue().isBlank()) {
-                quickSelect.setValue(found.getFirst());
-                loadMember(found.getFirst().id());
-            }
-        };
+        quickSelect.getStyle().set("min-width", "260px");
+        MemberSuggestionHelper.configureMemberAutocomplete(
+                quickSelect,
+                () -> searchBy.getValue() == null ? MemberSearchBy.NAMA : searchBy.getValue(),
+                membershipService
+        );
 
         searchBy.addValueChangeListener(e -> {
             MemberSearchBy mode = e.getValue() == null ? MemberSearchBy.NAMA : e.getValue();
-            searchField.setPlaceholder(switch (mode) {
-                case NO_URUT -> "No. Urut persis (mis. 1)...";
-                case NO_ANGGOTA -> "No. Anggota persis (mis. 001)...";
-                case NAMA -> "Ketik nama anggota...";
-            });
-            doSearch.run();
+            quickSelect.setPlaceholder(MemberSuggestionHelper.placeholderFor(mode));
+            quickSelect.getDataProvider().refreshAll();
         });
-        searchField.addValueChangeListener(e -> doSearch.run());
         quickSelect.addValueChangeListener(e -> {
-            if (e.isFromClient() && e.getValue() != null) {
+            if (!e.isFromClient()) {
+                return;
+            }
+            if (e.getValue() != null) {
                 loadMember(e.getValue().id());
+            } else {
+                this.currentCtx = null;
+                renderEmptyState();
             }
         });
 
-        List<Member> initial = membershipService.searchMembers("", MemberSearchBy.NAMA, MemberStatus.AKTIF, 1, 25).items();
-        quickSelect.setItems(initial);
-
-        HorizontalLayout row = new HorizontalLayout(searchBy, searchField, quickSelect);
+        HorizontalLayout row = new HorizontalLayout(searchBy, quickSelect);
         row.setAlignItems(Alignment.CENTER);
         row.setSpacing(true);
         row.setWidthFull();
@@ -360,7 +343,12 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         payDatePicker.setValue(LocalDate.now());
         payDatePicker.setWidthFull();
         payDatePicker.getStyle().set("min-width", "0");
-        payDatePicker.addValueChangeListener(e -> refreshReceipt());
+        payDatePicker.addValueChangeListener(e -> {
+            refreshReceipt();
+            if (onInputDateChanged != null && e.getValue() != null) {
+                onInputDateChanged.accept(e.getValue());
+            }
+        });
 
         methodCombo = new ComboBox<>("Diterima Via");
         methodCombo.setItems("Kas Tunai", "Bank BRI");

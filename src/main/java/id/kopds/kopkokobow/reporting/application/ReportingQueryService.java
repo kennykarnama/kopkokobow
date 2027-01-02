@@ -5,7 +5,10 @@ import id.kopds.kopkokobow.accounting.domain.AccountCode;
 import id.kopds.kopkokobow.reporting.domain.AccountLedgerItem;
 import id.kopds.kopkokobow.reporting.domain.BuktiPenerimaanKasRow;
 import id.kopds.kopkokobow.reporting.domain.DaftarPeminjamRow;
+import id.kopds.kopkokobow.reporting.domain.KasPeriodeSummary;
+import id.kopds.kopkokobow.reporting.domain.KasPeriodeSummary.CategoryLine;
 import id.kopds.kopkokobow.reporting.domain.KontrolHutangRow;
+import id.kopds.kopkokobow.reporting.infrastructure.PoiExcelReportWriter;
 import id.kopds.kopkokobow.reporting.domain.KontrolIuranRow;
 import id.kopds.kopkokobow.reporting.domain.KontrolWajibRow;
 import id.kopds.kopkokobow.reporting.domain.LaporanPosisiKeuanganSnapshot;
@@ -28,11 +31,15 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.Map;
 
 @Service
@@ -2409,6 +2416,237 @@ public class ReportingQueryService {
             }
         }
         return fallbackPeriodMonth;
+    }
+
+    private static final String[] ID_MONTHS_FULL = {
+            "", "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+            "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+    };
+    private static final DateTimeFormatter ID_SHORT_DATE =
+            DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.forLanguageTag("id-ID"));
+
+    public List<KasPeriodeSummary> getKasPeriodeYearlySummaries(int fiscalYear) {
+        List<KasPeriodeSummary> out = new ArrayList<>(12);
+        for (int m = 1; m <= 12; m++) {
+            out.add(getKasPeriodeSummary(fiscalYear, m, null, null));
+        }
+        return out;
+    }
+
+    public KasPeriodeSummary getKasPeriodeSummary(int fiscalYear, Integer month, LocalDate fromDate, LocalDate toDate) {
+        List<TabelarisRow> masukItems = new ArrayList<>();
+        List<TabelarisRow> keluarItems = new ArrayList<>();
+        String label;
+        Money bkmTotal = null;
+        int peminjamCount = 0;
+        Money peminjamTotal = Money.ZERO;
+
+        if (fromDate != null && toDate != null) {
+            LocalDate start = fromDate.isAfter(toDate) ? toDate : fromDate;
+            LocalDate end = fromDate.isAfter(toDate) ? fromDate : toDate;
+            label = start.format(ID_SHORT_DATE) + " – " + end.format(ID_SHORT_DATE);
+
+            RangeAggregate masukAgg = queryCashRangeAggregate(start, end, true);
+            RangeAggregate keluarAgg = queryCashRangeAggregate(start, end, false);
+            return new KasPeriodeSummary(
+                    fiscalYear,
+                    null,
+                    start,
+                    end,
+                    label,
+                    Money.of(masukAgg.cashTotal),
+                    Money.of(keluarAgg.cashTotal),
+                    masukAgg.txCount,
+                    keluarAgg.txCount,
+                    buildCategoryLinesFromTotals(masukAgg.colTotals, PoiExcelReportWriter.MASUK_COLS, PoiExcelReportWriter.MASUK_HEADERS),
+                    buildCategoryLinesFromTotals(keluarAgg.colTotals, PoiExcelReportWriter.KELUAR_COLS, PoiExcelReportWriter.KELUAR_HEADERS),
+                    null,
+                    0,
+                    Money.ZERO
+            );
+        } else {
+            for (TabelarisRow r : getTabelarisKasMasuk(fiscalYear, month)) {
+                if (r.isMonetary()) {
+                    masukItems.add(r);
+                }
+            }
+            for (TabelarisRow r : getTabelarisKasKeluar(fiscalYear, month)) {
+                if (r.isMonetary()) {
+                    keluarItems.add(r);
+                }
+            }
+            if (month != null && month >= 1 && month <= 12) {
+                label = ID_MONTHS_FULL[month] + " " + fiscalYear;
+                long bkmSum = getBuktiPenerimaanKasBulanan(fiscalYear, month).stream()
+                        .mapToLong(r -> r.jumlahPembayaran().rupiah())
+                        .sum();
+                bkmTotal = Money.of(bkmSum);
+                List<DaftarPeminjamRow> peminjamRows = getDaftarPeminjamBulanan(fiscalYear, month);
+                peminjamCount = peminjamRows.size();
+                peminjamTotal = Money.of(peminjamRows.stream()
+                        .mapToLong(r -> r.pokokPinjaman() == null ? 0L : r.pokokPinjaman().rupiah())
+                        .sum());
+            } else {
+                label = "Setahun Penuh TA " + fiscalYear;
+            }
+        }
+
+        long totalMasuk = masukItems.stream().mapToLong(r -> r.cashAmount().rupiah()).sum();
+        long totalKeluar = keluarItems.stream().mapToLong(r -> r.cashAmount().rupiah()).sum();
+
+        List<CategoryLine> masukLines = aggregateByColumns(
+                masukItems, PoiExcelReportWriter.MASUK_COLS, PoiExcelReportWriter.MASUK_HEADERS
+        );
+        List<CategoryLine> keluarLines = aggregateByColumns(
+                keluarItems, PoiExcelReportWriter.KELUAR_COLS, PoiExcelReportWriter.KELUAR_HEADERS
+        );
+
+        return new KasPeriodeSummary(
+                fiscalYear,
+                (fromDate != null && toDate != null) ? null : month,
+                fromDate,
+                toDate,
+                label,
+                Money.of(totalMasuk),
+                Money.of(totalKeluar),
+                masukItems.size(),
+                keluarItems.size(),
+                masukLines,
+                keluarLines,
+                bkmTotal,
+                peminjamCount,
+                peminjamTotal
+        );
+    }
+
+    private record RangeAggregate(long cashTotal, int txCount, Map<String, Long> colTotals) {}
+
+    private RangeAggregate queryCashRangeAggregate(LocalDate start, LocalDate end, boolean isMasuk) {
+        String lineSideCol = isMasuk ? "jl.credit" : "jl.debit";
+        String cashOp = isMasuk ? "cl.debit > 0" : "cl.credit > 0";
+
+        String sql = """
+                SELECT jl.account_code, COALESCE(SUM(%s), 0) AS amt, COUNT(DISTINCT j.id) AS tx_cnt
+                FROM journals j
+                JOIN journal_lines jl ON jl.journal_id = j.id
+                WHERE j.status = 'POSTED'
+                  AND j.journal_type NOT IN ('OPENING_BALANCE', 'REVERSAL')
+                  AND j.entry_date >= :startDate
+                  AND j.entry_date <= :endDate
+                  AND %s > 0
+                  AND jl.account_code <> '1101'
+                  AND (
+                        (j.journal_type <> 'BANK_TRANSFER' AND EXISTS (
+                            SELECT 1 FROM journal_lines cl
+                            WHERE cl.journal_id = j.id AND cl.account_code IN ('1101','1102') AND %s
+                        ))
+                        OR (j.journal_type = 'BANK_TRANSFER' AND EXISTS (
+                            SELECT 1 FROM journal_lines cl
+                            WHERE cl.journal_id = j.id AND cl.account_code = '1101' AND %s
+                        ))
+                  )
+                GROUP BY jl.account_code
+                """.formatted(lineSideCol, lineSideCol, cashOp, cashOp);
+
+        Map<String, Long> colTotals = new LinkedHashMap<>();
+        long[] cashSum = {0L};
+        jdbc.sql(sql)
+                .param("startDate", start.toString())
+                .param("endDate", end.toString())
+                .query((rs, rowNum) -> {
+                    String code = rs.getString("account_code");
+                    long amt = rs.getLong("amt");
+                    if (amt > 0L) {
+                        colTotals.put(code, amt);
+                        cashSum[0] += amt;
+                    }
+                    return null;
+                })
+                .list();
+
+        String countSql = """
+                SELECT COUNT(DISTINCT j.id)
+                FROM journals j
+                JOIN journal_lines jl ON jl.journal_id = j.id
+                WHERE j.status = 'POSTED'
+                  AND j.journal_type NOT IN ('OPENING_BALANCE', 'REVERSAL')
+                  AND j.entry_date >= :startDate
+                  AND j.entry_date <= :endDate
+                  AND %s > 0
+                  AND jl.account_code <> '1101'
+                  AND (
+                        (j.journal_type <> 'BANK_TRANSFER' AND EXISTS (
+                            SELECT 1 FROM journal_lines cl
+                            WHERE cl.journal_id = j.id AND cl.account_code IN ('1101','1102') AND %s
+                        ))
+                        OR (j.journal_type = 'BANK_TRANSFER' AND EXISTS (
+                            SELECT 1 FROM journal_lines cl
+                            WHERE cl.journal_id = j.id AND cl.account_code = '1101' AND %s
+                        ))
+                  )
+                """.formatted(lineSideCol, cashOp, cashOp);
+        Long txCount = jdbc.sql(countSql)
+                .param("startDate", start.toString())
+                .param("endDate", end.toString())
+                .query(Long.class)
+                .single();
+
+        return new RangeAggregate(cashSum[0], txCount == null ? 0 : txCount.intValue(), colTotals);
+    }
+
+    private static List<CategoryLine> buildCategoryLinesFromTotals(Map<String, Long> rawTotals, String[] cols, String[] headers) {
+        Map<String, Long> totals = new LinkedHashMap<>();
+        Set<String> known = new HashSet<>(Arrays.asList(cols));
+        for (String c : cols) {
+            totals.put(c, 0L);
+        }
+        long otherSum = 0L;
+        for (Map.Entry<String, Long> e : rawTotals.entrySet()) {
+            long amt = e.getValue() == null ? 0L : e.getValue();
+            if (amt == 0L) continue;
+            if (known.contains(e.getKey())) {
+                totals.put(e.getKey(), totals.getOrDefault(e.getKey(), 0L) + amt);
+            } else {
+                otherSum += amt;
+            }
+        }
+        List<CategoryLine> lines = new ArrayList<>(cols.length + 1);
+        for (int i = 0; i < cols.length; i++) {
+            lines.add(new CategoryLine(cols[i], headers[i], Money.of(totals.getOrDefault(cols[i], 0L))));
+        }
+        if (otherSum != 0L) {
+            lines.add(new CategoryLine("LAIN", "Lainnya", Money.of(otherSum)));
+        }
+        return lines;
+    }
+
+    private static List<CategoryLine> aggregateByColumns(List<TabelarisRow> items, String[] cols, String[] headers) {
+        Map<String, Long> totals = new LinkedHashMap<>();
+        Set<String> known = new HashSet<>(Arrays.asList(cols));
+        for (String c : cols) {
+            totals.put(c, 0L);
+        }
+        long otherSum = 0L;
+        for (TabelarisRow r : items) {
+            if (r.columnsByAccount() == null) continue;
+            for (Map.Entry<String, Money> e : r.columnsByAccount().entrySet()) {
+                long amt = e.getValue() == null ? 0L : e.getValue().rupiah();
+                if (amt == 0L) continue;
+                if (known.contains(e.getKey())) {
+                    totals.put(e.getKey(), totals.getOrDefault(e.getKey(), 0L) + amt);
+                } else {
+                    otherSum += amt;
+                }
+            }
+        }
+        List<CategoryLine> lines = new ArrayList<>(cols.length + 1);
+        for (int i = 0; i < cols.length; i++) {
+            lines.add(new CategoryLine(cols[i], headers[i], Money.of(totals.getOrDefault(cols[i], 0L))));
+        }
+        if (otherSum != 0L) {
+            lines.add(new CategoryLine("LAIN", "Lainnya", Money.of(otherSum)));
+        }
+        return lines;
     }
 
     private static LocalDate parseDateSafe(String raw) {
