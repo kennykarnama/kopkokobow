@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.11.0](https://github.com/kennykarnama/kopkokobow/compare/v1.10.0...v1.11.0) (2027-01-02)
+
+### Features
+
+* **ui:** add live period cash cross-check bar and typeahead member search suggestions ([3b6e228](https://github.com/kennykarnama/kopkokobow/commit/3b6e2280ce2be500c01c66a906a85db9007d91d6))
+
 ## [1.10.0](https://github.com/kennykarnama/kopkokobow/compare/v1.9.0...v1.10.0) (2026-12-31)
 
 ### Features
