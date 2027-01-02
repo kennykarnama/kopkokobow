@@ -6,20 +6,20 @@ Desktop-first cooperative management and double-entry accounting system for **Ko
 
 ---
 
-## Desktop Download (v1.12.0 — No Java Install Required)
+## Desktop Download (v1.13.0 — No Java Install Required)
 
 Pre-built, self-contained Electron desktop builds with bundled **Eclipse Temurin JRE 25** (hosted on Google Cloud Storage):
 
 | Platform | Variant | Download | Notes |
 |---|---|---|---|
-| **Windows x64** | **Installer (Recommended)** | [Koperasi DHS Setup 1.12.0.exe](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS%20Setup%201.12.0.exe) | 213 MiB · Desktop/Start Menu shortcuts · supports auto-updates |
-| **Windows x64** | Portable | [Koperasi DHS 1.12.0.exe](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS%201.12.0.exe) | 190 MiB · Standalone, no install required (manual updates) |
-| **macOS Apple Silicon** | `arm64` DMG | [Koperasi DHS-1.12.0-arm64.dmg](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS-1.12.0-arm64.dmg) | 244 MiB · M1/M2/M3/M4 Macs |
-| **macOS Intel** | `x64` DMG | [Koperasi DHS-1.12.0-x64.dmg](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS-1.12.0-x64.dmg) | 234 MiB · Intel Macs |
+| **Windows x64** | **Installer (Recommended)** | [Koperasi DHS Setup 1.13.0.exe](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS%20Setup%201.13.0.exe) | 213 MiB · Desktop/Start Menu shortcuts · supports auto-updates |
+| **Windows x64** | Portable | [Koperasi DHS 1.13.0.exe](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS%201.13.0.exe) | 190 MiB · Standalone, no install required (manual updates) |
+| **macOS Apple Silicon** | `arm64` DMG | [Koperasi DHS-1.13.0-arm64.dmg](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS-1.13.0-arm64.dmg) | 244 MiB · M1/M2/M3/M4 Macs |
+| **macOS Intel** | `x64` DMG | [Koperasi DHS-1.13.0-x64.dmg](https://storage.googleapis.com/kennyf/koperasi-dhs/releases/Koperasi%20DHS-1.13.0-x64.dmg) | 234 MiB · Intel Macs |
 
 ### Quick Setup
 1. Download the build for your OS above (ignore `.blockmap` and `latest*.yml` — those are for the built-in auto-updater).
-2. **Windows:** Run `Koperasi DHS Setup 1.12.0.exe`. If Windows SmartScreen warns on first launch (unsigned build), click **More info → Run anyway**.
+2. **Windows:** Run `Koperasi DHS Setup 1.13.0.exe`. If Windows SmartScreen warns on first launch (unsigned build), click **More info → Run anyway**.
 3. **macOS:** Open the `.dmg` and drag **Koperasi DHS** to **Applications**.
 4. On first run, paste your PostgreSQL / CockroachDB `JDBC_DATABASE_URL` into the setup dialog and click **Simpan & Jalankan** — it is saved automatically to `%USERPROFILE%\.kopkokobow\config.properties` (Windows) or `~/.kopkokobow/config.properties` (macOS/Linux).
 
