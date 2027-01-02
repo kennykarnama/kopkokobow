@@ -63,6 +63,7 @@ import id.kopds.kopkokobow.telemetry.application.TelemetryBundleService.Telemetr
 import id.kopds.kopkokobow.telemetry.infrastructure.DeviceIdentityStore;
 import id.kopds.kopkokobow.ui.components.ProfileAvatar;
 import id.kopds.kopkokobow.ui.components.ProfilePhotoDialog;
+import id.kopds.kopkokobow.ui.components.RupiahField;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.beans.factory.annotation.Value;
@@ -190,11 +191,11 @@ public class PengaturanImportView extends VerticalLayout {
         H3 h1 = new H3("1. Iuran Bulanan & CRPJAK / DAUK");
         h1.getStyle().set("margin", "0 0 0.75rem 0").set("font-size", "1rem");
 
-        NumberField simpananPokok = rupiahNumber("Simpanan Pokok Anggota Baru (Rp)", p.simpananPokok().rupiah());
-        NumberField wajibBulanan = rupiahNumber("Simpanan Wajib / Bulan (Rp)", p.wajibBulanan().rupiah());
-        NumberField daukBulanan = rupiahNumber("APJAK / DAUK / Bulan (Rp)", p.daukBulanan().rupiah());
-        NumberField minSukarela = rupiahNumber("Saldo Minimum Sukarela (Rp)", p.minSaldoSukarela().rupiah());
-        NumberField admTarik = rupiahNumber("Biaya Adm Penarikan Sukarela (Rp)", p.admPenarikanSukarela().rupiah());
+        RupiahField simpananPokok = rupiahNumber("Simpanan Pokok Anggota Baru (Rp)", p.simpananPokok().rupiah());
+        RupiahField wajibBulanan = rupiahNumber("Simpanan Wajib / Bulan (Rp)", p.wajibBulanan().rupiah());
+        RupiahField daukBulanan = rupiahNumber("APJAK / DAUK / Bulan (Rp)", p.daukBulanan().rupiah());
+        RupiahField minSukarela = rupiahNumber("Saldo Minimum Sukarela (Rp)", p.minSaldoSukarela().rupiah());
+        RupiahField admTarik = rupiahNumber("Biaya Adm Penarikan Sukarela (Rp)", p.admPenarikanSukarela().rupiah());
         ComboBox<String> crpjakMode = new ComboBox<>("Mode Perhitungan CRPJAK");
         crpjakMode.setItems("EQUAL_POOL_SHARE", "AKUMULASI_INDIVIDU");
         crpjakMode.setValue(p.crpjakMode());
@@ -224,7 +225,7 @@ public class PengaturanImportView extends VerticalLayout {
         NumberField crppuPerBln = pctNumber("Asuransi Perlind P.U.K per Bulan Tenor (%, tenor ÷ 10)", p.crppuPerBulanPersen());
         NumberField crppuMin = pctNumber("Asuransi P.U.K Minimum (%)", p.crppuMinPersen());
         NumberField crppuMax = pctNumber("Asuransi P.U.K Maksimum (%)", p.crppuMaxPersen());
-        NumberField batasAcc = rupiahNumber("Batas Pengeluaran Wajib ACC Ketua (Rp)", p.batasAccKetua().rupiah());
+        RupiahField batasAcc = rupiahNumber("Batas Pengeluaran Wajib ACC Ketua (Rp)", p.batasAccKetua().rupiah());
 
         FormLayout f2 = new FormLayout(
                 bungaReg, bungaPendek, metodeBunga,
@@ -283,11 +284,11 @@ public class PengaturanImportView extends VerticalLayout {
         Button saveBtn = new Button("Simpan Semua Aturan Koperasi", VaadinIcon.CHECK.create(), e -> {
             try {
                 KoperasiPolicy updated = new KoperasiPolicy(
-                        Money.of(Math.round(nz(simpananPokok))),
-                        Money.of(Math.round(nz(wajibBulanan))),
-                        Money.of(Math.round(nz(daukBulanan))),
-                        Money.of(Math.round(nz(minSukarela))),
-                        Money.of(Math.round(nz(admTarik))),
+                        Money.of(nz(simpananPokok)),
+                        Money.of(nz(wajibBulanan)),
+                        Money.of(nz(daukBulanan)),
+                        Money.of(nz(minSukarela)),
+                        Money.of(nz(admTarik)),
                         crpjakMode.getValue(),
                         nz(bungaReg),
                         nz(bungaPendek),
@@ -301,7 +302,7 @@ public class PengaturanImportView extends VerticalLayout {
                         nz(crppuPerBln),
                         nz(crppuMin),
                         nz(crppuMax),
-                        Money.of(Math.round(nz(batasAcc))),
+                        Money.of(nz(batasAcc)),
                         nz(shuModal),
                         nz(shuAnggota),
                         nz(shuCadangan),
@@ -1244,16 +1245,16 @@ public class PengaturanImportView extends VerticalLayout {
         editableLabels.put("2306", "2306 — Penyisihan Insentif P & BP");
         editableLabels.put("3201", "3201 — Dana Cadangan (Penyeimbang Ekuitas)");
 
-        Map<String, NumberField> fieldByCode = new LinkedHashMap<>();
+        Map<String, RupiahField> fieldByCode = new LinkedHashMap<>();
         FormLayout form = new FormLayout();
         form.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1), new FormLayout.ResponsiveStep("700px", 2));
         for (Map.Entry<String, String> entry : editableLabels.entrySet()) {
-            NumberField nf = new NumberField(entry.getValue());
-            nf.setStep(1000);
-            nf.setValue(0.0);
-            if (!"3201".equals(entry.getKey())) nf.setMin(0);
-            fieldByCode.put(entry.getKey(), nf);
-            form.add(nf);
+            RupiahField rf = new RupiahField(entry.getValue(), 0L);
+            if ("3201".equals(entry.getKey())) {
+                rf.setAllowNegative(true);
+            }
+            fieldByCode.put(entry.getKey(), rf);
+            form.add(rf);
         }
 
         Span totalAktivaLbl = new Span("Total Aktiva: Rp 0");
@@ -1288,7 +1289,7 @@ public class PengaturanImportView extends VerticalLayout {
             ExcelMigrationService.OpeningBalanceSnapshot snap = currentSnap[0];
             if (snap == null) return;
             long piutang = snap.lockedSubledgerAccounts().getOrDefault("1201", Money.ZERO).rupiah();
-            long aktiva = piutang + Math.round(nz(fieldByCode.get("1101"))) + Math.round(nz(fieldByCode.get("1102")));
+            long aktiva = piutang + nz(fieldByCode.get("1101")) + nz(fieldByCode.get("1102"));
             long pasiva = snap.lockedSubledgerAccounts().getOrDefault("3101", Money.ZERO).rupiah()
                     + snap.lockedSubledgerAccounts().getOrDefault("3102", Money.ZERO).rupiah()
                     + snap.lockedSubledgerAccounts().getOrDefault("3103", Money.ZERO).rupiah()
@@ -1296,7 +1297,7 @@ public class PengaturanImportView extends VerticalLayout {
                     + snap.lockedSubledgerAccounts().getOrDefault("2201", Money.ZERO).rupiah()
                     + snap.lockedSubledgerAccounts().getOrDefault("2102", Money.ZERO).rupiah();
             for (String code : List.of("2202", "2103", "2301", "2302", "2303", "2304", "2305", "2306", "3201")) {
-                pasiva += Math.round(nz(fieldByCode.get(code)));
+                pasiva += nz(fieldByCode.get(code));
             }
             long selisih = aktiva - pasiva;
             totalAktivaLbl.setText("Total Aktiva: " + Money.of(aktiva).formatRupiah());
@@ -1305,8 +1306,8 @@ public class PengaturanImportView extends VerticalLayout {
             selisihLbl.getStyle().set("color", selisih == 0L ? "#15803d" : "#b91c1c");
         };
 
-        for (NumberField nf : fieldByCode.values()) {
-            nf.addValueChangeListener(ev -> recalcTotals.run());
+        for (RupiahField rf : fieldByCode.values()) {
+            rf.addValueChangeListener(ev -> recalcTotals.run());
         }
 
         Runnable loadSnapshot = () -> {
@@ -1341,8 +1342,8 @@ public class PengaturanImportView extends VerticalLayout {
             lockedBox.add(summaryRow("2201 — CRPJAK / APJAK", snap.lockedSubledgerAccounts().getOrDefault("2201", Money.ZERO).formatRupiah()));
             lockedBox.add(summaryRow("2102 — Hutang Komparador (Pihak III)", snap.lockedSubledgerAccounts().getOrDefault("2102", Money.ZERO).formatRupiah()));
 
-            for (Map.Entry<String, NumberField> entry : fieldByCode.entrySet()) {
-                entry.getValue().setValue((double) snap.editableAccounts().getOrDefault(entry.getKey(), Money.ZERO).rupiah());
+            for (Map.Entry<String, RupiahField> entry : fieldByCode.entrySet()) {
+                entry.getValue().setRupiah(snap.editableAccounts().getOrDefault(entry.getKey(), Money.ZERO).rupiah());
             }
             recalcTotals.run();
         };
@@ -1351,7 +1352,7 @@ public class PengaturanImportView extends VerticalLayout {
             ExcelMigrationService.OpeningBalanceSnapshot snap = currentSnap[0];
             if (snap == null) return;
             long piutang = snap.lockedSubledgerAccounts().getOrDefault("1201", Money.ZERO).rupiah();
-            long aktiva = piutang + Math.round(nz(fieldByCode.get("1101"))) + Math.round(nz(fieldByCode.get("1102")));
+            long aktiva = piutang + nz(fieldByCode.get("1101")) + nz(fieldByCode.get("1102"));
             long otherPasiva = snap.lockedSubledgerAccounts().getOrDefault("3101", Money.ZERO).rupiah()
                     + snap.lockedSubledgerAccounts().getOrDefault("3102", Money.ZERO).rupiah()
                     + snap.lockedSubledgerAccounts().getOrDefault("3103", Money.ZERO).rupiah()
@@ -1359,9 +1360,9 @@ public class PengaturanImportView extends VerticalLayout {
                     + snap.lockedSubledgerAccounts().getOrDefault("2201", Money.ZERO).rupiah()
                     + snap.lockedSubledgerAccounts().getOrDefault("2102", Money.ZERO).rupiah();
             for (String code : List.of("2202", "2103", "2301", "2302", "2303", "2304", "2305", "2306")) {
-                otherPasiva += Math.round(nz(fieldByCode.get(code)));
+                otherPasiva += nz(fieldByCode.get(code));
             }
-            fieldByCode.get("3201").setValue((double) (aktiva - otherPasiva));
+            fieldByCode.get("3201").setRupiah(aktiva - otherPasiva);
             recalcTotals.run();
         });
 
@@ -1372,8 +1373,8 @@ public class PengaturanImportView extends VerticalLayout {
             try {
                 int fy = fyField.getValue() == null ? LocalDate.now().getYear() : fyField.getValue();
                 Map<String, Money> updates = new LinkedHashMap<>();
-                for (Map.Entry<String, NumberField> entry : fieldByCode.entrySet()) {
-                    updates.put(entry.getKey(), Money.of(Math.round(nz(entry.getValue()))));
+                for (Map.Entry<String, RupiahField> entry : fieldByCode.entrySet()) {
+                    updates.put(entry.getKey(), Money.of(nz(entry.getValue())));
                 }
                 String actor = authContext.getAuthenticatedUser(UserDetails.class)
                         .map(UserDetails::getUsername).orElse("bendahara");
@@ -1417,12 +1418,8 @@ public class PengaturanImportView extends VerticalLayout {
         return row;
     }
 
-    private NumberField rupiahNumber(String label, long initial) {
-        NumberField f = new NumberField(label);
-        f.setValue((double) initial);
-        f.setMin(0);
-        f.setStep(1000);
-        return f;
+    private RupiahField rupiahNumber(String label, long initial) {
+        return new RupiahField(label, initial);
     }
 
     private NumberField pctNumber(String label, double initial) {
@@ -1431,6 +1428,10 @@ public class PengaturanImportView extends VerticalLayout {
         f.setMin(0);
         f.setStep(0.1);
         return f;
+    }
+
+    private long nz(RupiahField f) {
+        return f == null ? 0L : f.getRupiah();
     }
 
     private double nz(NumberField f) {

@@ -23,7 +23,6 @@ import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.tabs.Tab;
 import com.vaadin.flow.component.tabs.Tabs;
 import com.vaadin.flow.component.textfield.IntegerField;
-import com.vaadin.flow.component.textfield.NumberField;
 import com.vaadin.flow.component.textfield.TextArea;
 import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.data.value.ValueChangeMode;
@@ -70,6 +69,7 @@ import id.kopds.kopkokobow.ui.components.AttachmentViewerDialog;
 import id.kopds.kopkokobow.ui.components.KomparadorAgreementDialog;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
 import id.kopds.kopkokobow.ui.components.ProofUploadStrip;
+import id.kopds.kopkokobow.ui.components.RupiahField;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -396,41 +396,31 @@ public class KasKomparadorView extends VerticalLayout {
 
         trancheGrid.addComponentColumn(t -> {
             TrancheDraft d = getOrCreateDraft(t);
-            NumberField nf = new NumberField();
-            nf.setValue((double) d.pokok);
-            nf.setMin(0);
-            nf.setStep(100_000);
+            RupiahField nf = RupiahField.compact(d.pokok);
             nf.setWidthFull();
             nf.setEnabled(t.status() == TrancheStatus.AKTIF);
-            nf.setValueChangeMode(ValueChangeMode.EAGER);
-            nf.setValueChangeTimeout(200);
             nf.addValueChangeListener(e -> {
                 if (e.isFromClient()) {
-                    d.pokok = e.getValue() == null ? 0L : Math.max(0L, Math.round(e.getValue()));
+                    d.pokok = nf.getRupiah();
                     updateBatchSummary();
                 }
             });
             return nf;
-        }).setHeader("Bayar Pokok (Rp)").setWidth("128px").setFlexGrow(0);
+        }).setHeader("Bayar Pokok (Rp)").setWidth("152px").setFlexGrow(0);
 
         trancheGrid.addComponentColumn(t -> {
             TrancheDraft d = getOrCreateDraft(t);
-            NumberField nf = new NumberField();
-            nf.setValue((double) d.bunga);
-            nf.setMin(0);
-            nf.setStep(50_000);
+            RupiahField nf = RupiahField.compact(d.bunga);
             nf.setWidthFull();
             nf.setEnabled(t.status() == TrancheStatus.AKTIF);
-            nf.setValueChangeMode(ValueChangeMode.EAGER);
-            nf.setValueChangeTimeout(200);
             nf.addValueChangeListener(e -> {
                 if (e.isFromClient()) {
-                    d.bunga = e.getValue() == null ? 0L : Math.max(0L, Math.round(e.getValue()));
+                    d.bunga = nf.getRupiah();
                     updateBatchSummary();
                 }
             });
             return nf;
-        }).setHeader("Bayar Bunga (Rp)").setWidth("128px").setFlexGrow(0);
+        }).setHeader("Bayar Bunga (Rp)").setWidth("152px").setFlexGrow(0);
 
         trancheGrid.addComponentColumn(t -> {
             TrancheDraft d = getOrCreateDraft(t);
@@ -684,15 +674,15 @@ public class KasKomparadorView extends VerticalLayout {
             newAlamatField.setVisible(isNew);
         });
 
-        NumberField pokokField = rupiahField("Pokok Modal Baru (Rp)", 20_000_000);
+        RupiahField pokokField = rupiahField("Pokok Modal Baru (Rp)", 20_000_000);
         IntegerField tenorField = new IntegerField("Tenor (Bulan)");
         tenorField.setValue(10);
         tenorField.setMin(0);
         tenorField.setMax(120);
         tenorField.setStepButtonsVisible(true);
         tenorField.setWidthFull();
-        NumberField cicilanField = rupiahField("Jadwal Cicilan Pokok / Bln (Rp)", 2_000_000);
-        NumberField bungaField = rupiahField("Jadwal Bunga / Bln (Rp)", 400_000);
+        RupiahField cicilanField = rupiahField("Jadwal Cicilan Pokok / Bln (Rp)", 2_000_000);
+        RupiahField bungaField = rupiahField("Jadwal Bunga / Bln (Rp)", 400_000);
 
         DatePicker tglPicker = new DatePicker("Tanggal Terima");
         tglPicker.setValue(LocalDate.now());
@@ -710,7 +700,7 @@ public class KasKomparadorView extends VerticalLayout {
         Div preview = new Div();
         preview.addClassName("kop-summary-box");
         Runnable upd = () -> {
-            Money amt = Money.of(Math.max(0, Math.round(nz(pokokField))));
+            Money amt = Money.of(Math.max(0L, nz(pokokField)));
             int tenor = tenorField.getValue() == null ? 0 : Math.max(0, tenorField.getValue());
             LocalDate tgl = tglPicker.getValue() == null ? LocalDate.now() : tglPicker.getValue();
             String acc = "Bank BRI".equals(cashCombo.getValue()) ? "1102 Bank BRI" : "1101 Kas Tunai";
@@ -724,9 +714,9 @@ public class KasKomparadorView extends VerticalLayout {
         };
         Runnable autoCicilan = () -> {
             int tenor = tenorField.getValue() == null ? 0 : Math.max(0, tenorField.getValue());
-            long p = Math.max(0L, Math.round(nz(pokokField)));
+            long p = Math.max(0L, nz(pokokField));
             if (tenor > 0 && p > 0) {
-                cicilanField.setValue((double) Math.round((double) p / tenor));
+                cicilanField.setRupiah(Math.round((double) p / tenor));
             }
             upd.run();
         };
@@ -759,9 +749,9 @@ public class KasKomparadorView extends VerticalLayout {
                         isNew ? newNameField.getValue() : null,
                         isNew ? newTypeCombo.getValue() : null,
                         customKodeField.getValue(),
-                        Money.of(Math.round(nz(pokokField))),
-                        Money.of(Math.round(nz(cicilanField))),
-                        Money.of(Math.round(nz(bungaField))),
+                        Money.of(nz(pokokField)),
+                        Money.of(nz(cicilanField)),
+                        Money.of(nz(bungaField)),
                         tenorField.getValue() == null ? 0 : tenorField.getValue(),
                         tglPicker.getValue(),
                         cashAcc,
@@ -920,10 +910,10 @@ public class KasKomparadorView extends VerticalLayout {
         Paragraph note = new Paragraph("Perbarui jadwal cicilan bulanan atau lengkapi Pokok Awal / Sisa Pokok / Tenor untuk tranche historis hasil import Excel (tidak mengubah jurnal GL).");
         note.getStyle().set("font-size", "0.78rem").set("color", "var(--kop-muted)").set("margin", "0");
 
-        NumberField fPokokAwal = rupiahField("Pokok Awal (Rp)", t.pokokAwal().rupiah());
-        NumberField fSisa = rupiahField("Sisa Pokok (Rp)", t.sisaPokok().rupiah());
-        NumberField fCicilan = rupiahField("Cicilan Pokok / Bln (Rp)", t.cicilanPokokBulanan().rupiah());
-        NumberField fBunga = rupiahField("Bunga / Bln (Rp)", t.bungaBulanan().rupiah());
+        RupiahField fPokokAwal = rupiahField("Pokok Awal (Rp)", t.pokokAwal().rupiah());
+        RupiahField fSisa = rupiahField("Sisa Pokok (Rp)", t.sisaPokok().rupiah());
+        RupiahField fCicilan = rupiahField("Cicilan Pokok / Bln (Rp)", t.cicilanPokokBulanan().rupiah());
+        RupiahField fBunga = rupiahField("Bunga / Bln (Rp)", t.bungaBulanan().rupiah());
 
         IntegerField fAngsKe = new IntegerField("Angsuran Ke");
         fAngsKe.setValue(t.angsuranKe());
@@ -948,11 +938,11 @@ public class KasKomparadorView extends VerticalLayout {
         Runnable upd = () -> {
             KomparadorTranche temp = new KomparadorTranche(
                     t.id(), t.lenderId(), t.lenderNama(), t.lenderJenis(), t.kodeTranche(),
-                    Money.of(Math.max(0, Math.round(nz(fPokokAwal)))),
-                    Money.of(Math.max(0, Math.round(nz(fCicilan)))),
-                    Money.of(Math.max(0, Math.round(nz(fBunga)))),
+                    Money.of(Math.max(0L, nz(fPokokAwal))),
+                    Money.of(Math.max(0L, nz(fCicilan))),
+                    Money.of(Math.max(0L, nz(fBunga))),
                     fAngsKe.getValue() == null ? 0 : Math.max(0, fAngsKe.getValue()),
-                    Money.of(Math.max(0, Math.round(nz(fSisa)))),
+                    Money.of(Math.max(0L, nz(fSisa))),
                     fTenor.getValue() == null ? 0 : Math.max(0, fTenor.getValue()),
                     t.tglMulai(),
                     fStatus.getValue() == null ? t.status() : fStatus.getValue()
@@ -990,10 +980,10 @@ public class KasKomparadorView extends VerticalLayout {
             try {
                 komparadorService.updateTrancheTerms(new UpdateTrancheCmd(
                         t.id(),
-                        Money.of(Math.round(nz(fPokokAwal))),
-                        Money.of(Math.round(nz(fSisa))),
-                        Money.of(Math.round(nz(fCicilan))),
-                        Money.of(Math.round(nz(fBunga))),
+                        Money.of(nz(fPokokAwal)),
+                        Money.of(nz(fSisa)),
+                        Money.of(nz(fCicilan)),
+                        Money.of(nz(fBunga)),
                         fAngsKe.getValue() == null ? 0 : fAngsKe.getValue(),
                         fTenor.getValue() == null ? 0 : fTenor.getValue(),
                         fStatus.getValue()
@@ -1096,7 +1086,7 @@ public class KasKomparadorView extends VerticalLayout {
         dirCombo.setValue(TransferDirection.SETOR_KE_BANK);
         dirCombo.setWidthFull();
 
-        NumberField nomField = rupiahField("Nominal Mutasi (Rp)", 1_000_000);
+        RupiahField nomField = rupiahField("Nominal Mutasi (Rp)", 1_000_000);
         DatePicker tglPicker = new DatePicker("Tanggal Mutasi");
         tglPicker.setValue(LocalDate.now());
         tglPicker.setWidthFull();
@@ -1109,7 +1099,7 @@ public class KasKomparadorView extends VerticalLayout {
         Div preview = new Div();
         preview.addClassName("kop-summary-box");
         Runnable updPreview = () -> {
-            Money amt = Money.of(Math.max(0, Math.round(nz(nomField))));
+            Money amt = Money.of(Math.max(0L, nz(nomField)));
             boolean toBank = dirCombo.getValue() == TransferDirection.SETOR_KE_BANK;
             preview.removeAll();
             preview.add(
@@ -1128,7 +1118,7 @@ public class KasKomparadorView extends VerticalLayout {
             try {
                 BankTransferItem res = treasuryService.transferKasBank(new TransferCmd(
                         dirCombo.getValue(),
-                        Money.of(Math.round(nz(nomField))),
+                        Money.of(nz(nomField)),
                         tglPicker.getValue(),
                         descField.getValue()
                 ), currentActor());
@@ -1240,7 +1230,7 @@ public class KasKomparadorView extends VerticalLayout {
         srcCombo.setValue("Kas Tunai");
         srcCombo.setWidthFull();
 
-        NumberField nomField = rupiahField("Nominal (Rp)", 150_000);
+        RupiahField nomField = rupiahField("Nominal (Rp)", 150_000);
         DatePicker tglPicker = new DatePicker("Tanggal Transaksi");
         tglPicker.setValue(LocalDate.now());
         tglPicker.setWidthFull();
@@ -1253,7 +1243,7 @@ public class KasKomparadorView extends VerticalLayout {
         Span thresholdBadge = new Span();
         Runnable updThreshold = () -> {
             Money threshold = policyService.loadPolicy().batasAccKetua();
-            Money nom = Money.of(Math.max(0, Math.round(nz(nomField))));
+            Money nom = Money.of(Math.max(0L, nz(nomField)));
             boolean over = nom.compareTo(threshold) > 0;
             boolean approver = treasuryService.canApprove(currentUserRole());
             if (over && !approver) {
@@ -1285,7 +1275,7 @@ public class KasKomparadorView extends VerticalLayout {
                         tglPicker.getValue(),
                         accCombo.getValue().code(),
                         srcAcc,
-                        Money.of(Math.round(nz(nomField))),
+                        Money.of(nz(nomField)),
                         uraianField.getValue()
                 ), currentActor(), currentUserRole());
                 attachmentService.attachAll(saved.journalId(), saved.id(), expenseProof.getStagedUploads(), currentActor());
@@ -1613,14 +1603,9 @@ public class KasKomparadorView extends VerticalLayout {
         return row;
     }
 
-    private NumberField rupiahField(String label, long initial) {
-        NumberField f = new NumberField(label);
-        f.setValue((double) initial);
-        f.setMin(0);
-        f.setStep(100_000);
+    private RupiahField rupiahField(String label, long initial) {
+        RupiahField f = new RupiahField(label, initial);
         f.setWidthFull();
-        f.setValueChangeMode(ValueChangeMode.EAGER);
-        f.setValueChangeTimeout(200);
         f.getStyle().set("min-width", "0");
         return f;
     }
@@ -1637,8 +1622,8 @@ public class KasKomparadorView extends VerticalLayout {
         return row;
     }
 
-    private double nz(NumberField f) {
-        return f == null || f.getValue() == null ? 0.0 : f.getValue();
+    private long nz(RupiahField f) {
+        return f == null ? 0L : f.getRupiah();
     }
 
     private String currentActor() {

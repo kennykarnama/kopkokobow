@@ -847,3 +847,28 @@ vaadin-connection-indicator .v-status-message {
         border: 1px solid #000;
     }
 }
+
+vaadin-text-field.kop-rupiah-field > input {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+vaadin-text-field.kop-rupiah-field.kop-rupiah-compact > input {
+    font-size: 0.84rem;
+}
+
+vaadin-text-field.kop-rupiah-field .kop-rupiah-prefix {
+    color: var(--kop-muted);
+    font-size: 0.82rem;
+    font-weight: 600;
+    user-select: none;
+}
+
+vaadin-text-field.kop-rupiah-field .kop-rupiah-suffix {
+    color: var(--kop-text);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    margin-left: -0.25rem;
+    user-select: none;
+}

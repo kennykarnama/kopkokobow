@@ -20,7 +20,6 @@ import com.vaadin.flow.component.notification.NotificationVariant;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.textfield.IntegerField;
-import com.vaadin.flow.component.textfield.NumberField;
 import com.vaadin.flow.component.textfield.TextArea;
 import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.component.upload.Upload;
@@ -62,6 +61,7 @@ import id.kopds.kopkokobow.ui.components.MemberExitInvoiceDialog;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
 import id.kopds.kopkokobow.ui.components.ProfileAvatar;
 import id.kopds.kopkokobow.ui.components.ProfilePhotoDialog;
+import id.kopds.kopkokobow.ui.components.RupiahField;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -529,10 +529,10 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         jenisKelamin.setClearButtonVisible(true);
         jenisKelamin.setAllowCustomValue(false);
 
-        NumberField pokok = rupiahField("Simpanan Pokok (Rp)", policy.simpananPokok().rupiah());
-        NumberField wajib = rupiahField("Simpanan Wajib Awal (Rp)", policy.wajibBulanan().rupiah());
-        NumberField dauk = rupiahField("APJAK / DAUK Awal (Rp)", policy.daukBulanan().rupiah());
-        NumberField sukarela = rupiahField("Simpanan Sukarela Awal (Rp)", 0);
+        RupiahField pokok = rupiahField("Simpanan Pokok (Rp)", policy.simpananPokok().rupiah());
+        RupiahField wajib = rupiahField("Simpanan Wajib Awal (Rp)", policy.wajibBulanan().rupiah());
+        RupiahField dauk = rupiahField("APJAK / DAUK Awal (Rp)", policy.daukBulanan().rupiah());
+        RupiahField sukarela = rupiahField("Simpanan Sukarela Awal (Rp)", 0);
 
         ComboBox<String> cashAcc = cashAccountCombo("Terima Uang Ke");
         TextArea catatan = new TextArea("Catatan (opsional)");
@@ -541,12 +541,12 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         Div sumBox = new Div();
         sumBox.addClassName("kop-summary-box");
         Runnable refreshSum = () -> {
-            long total = Math.round(nz(pokok) + nz(wajib) + nz(dauk) + nz(sukarela));
+            long total = nz(pokok) + nz(wajib) + nz(dauk) + nz(sukarela);
             sumBox.removeAll();
             sumBox.add(summaryLine("Total Setoran Awal", Money.of(total).formatRupiah()));
         };
-        for (NumberField nf : new NumberField[]{pokok, wajib, dauk, sukarela}) {
-            nf.addValueChangeListener(e -> refreshSum.run());
+        for (RupiahField rf : new RupiahField[]{pokok, wajib, dauk, sukarela}) {
+            rf.addValueChangeListener(e -> refreshSum.run());
         }
         refreshSum.run();
 
@@ -565,10 +565,10 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
                         noHp.getValue(),
                         tempatTinggal.getValue(),
                         tglGabung.getValue(),
-                        Money.of(Math.round(nz(pokok))),
-                        Money.of(Math.round(nz(wajib))),
-                        Money.of(Math.round(nz(dauk))),
-                        Money.of(Math.round(nz(sukarela))),
+                        Money.of(nz(pokok)),
+                        Money.of(nz(wajib)),
+                        Money.of(nz(dauk)),
+                        Money.of(nz(sukarela)),
                         cashAccountCode(cashAcc.getValue()),
                         catatan.getValue(),
                         pekerjaan.getValue(),
@@ -679,7 +679,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         dialog.setHeaderTitle("Tarik Simpanan Sukarela — " + m.nama());
         dialog.setWidth("460px");
 
-        NumberField amount = rupiahField("Nominal Penarikan (Rp)", 0);
+        RupiahField amount = rupiahField("Nominal Penarikan (Rp)", 0);
         DatePicker tgl = new DatePicker("Tanggal Transaksi");
         tgl.setValue(LocalDate.now());
         ComboBox<String> cashAcc = cashAccountCombo("Sumber Dana");
@@ -689,7 +689,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         Div sumBox = new Div();
         sumBox.addClassName("kop-summary-box");
         Runnable refresh = () -> {
-            long req = Math.round(nz(amount));
+            long req = nz(amount);
             long fee = policy.admPenarikanSukarela().rupiah();
             long sisa = m.savings().simpananSukarela().rupiah() - req;
             long bersih = Math.max(0L, req - fee);
@@ -713,7 +713,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         Button saveBtn = new Button("Proses Penarikan", VaadinIcon.CHECK.create(), e -> {
             try {
                 MemberActionResult res = membershipService.withdrawSukarela(new WithdrawSukarelaCmd(
-                        m.id(), Money.of(Math.round(nz(amount))), tgl.getValue(),
+                        m.id(), Money.of(nz(amount)), tgl.getValue(),
                         cashAccountCode(cashAcc.getValue()), note.getValue()
                 ), currentActor());
                 dialog.close();
@@ -768,11 +768,11 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         offsetLoan.setValue(hasActiveLoan);
         offsetLoan.setVisible(hasActiveLoan);
 
-        NumberField bungaField = rupiahField("Bunga Pelunasan (Rp)", 0);
+        RupiahField bungaField = rupiahField("Bunga Pelunasan (Rp)", 0);
         bungaField.setWidthFull();
         Button fillOneMonthBungaBtn = new Button("Isi Bunga 1 Bln", e -> {
             Money est = membershipService.estimateOneMonthLoanInterest(m.id());
-            bungaField.setValue((double) est.rupiah());
+            bungaField.setRupiah(est.rupiah());
         });
         fillOneMonthBungaBtn.addThemeVariants(ButtonVariant.LUMO_SMALL);
         fillOneMonthBungaBtn.getStyle().set("margin", "0");
@@ -804,7 +804,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
             boolean doOffset = Boolean.TRUE.equals(offsetLoan.getValue()) && hasActiveLoan;
             Money totalSimp = m.savings().totalRefundable(Boolean.TRUE.equals(includeCrpjak.getValue()));
             Money loanPokok = doOffset ? m.activeLoanPrincipal() : Money.ZERO;
-            Money bunga = doOffset ? Money.of(Math.max(0L, Math.round(nz(bungaField)))) : Money.ZERO;
+            Money bunga = doOffset ? Money.of(Math.max(0L, nz(bungaField))) : Money.ZERO;
             Money totalLoanDue = loanPokok.plus(bunga);
             long diff = totalSimp.rupiah() - totalLoanDue.rupiah();
             boolean needTopUp = doOffset && diff < 0;
@@ -864,7 +864,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         saveBtn.addClickListener(e -> {
             try {
                 boolean doOffset = Boolean.TRUE.equals(offsetLoan.getValue()) && hasActiveLoan;
-                Money bunga = doOffset ? Money.of(Math.max(0L, Math.round(nz(bungaField)))) : Money.ZERO;
+                Money bunga = doOffset ? Money.of(Math.max(0L, nz(bungaField))) : Money.ZERO;
                 MemberActionResult res = membershipService.processResignation(new ResignMemberCmd(
                         m.id(), tgl.getValue(),
                         doOffset,
@@ -897,7 +897,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         tgl.setValue(LocalDate.now());
         tgl.setWidthFull();
 
-        NumberField santunan = rupiahField("Santunan Jiwa dari CRPJAK / DAUK (Rp)", 7_000_000L);
+        RupiahField santunan = rupiahField("Santunan Jiwa dari CRPJAK / DAUK (Rp)", 7_000_000L);
         santunan.setWidthFull();
 
         Checkbox coverLoan = new Checkbox("Tutup sisa pinjaman aktif dari Cadangan Risiko Pinjaman (CRPPU)");
@@ -914,7 +914,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         sumBox.addClassName("kop-summary-box");
         Runnable refresh = () -> {
             Money simp = m.savings().totalCoreSavings();
-            Money sant = Money.of(Math.round(nz(santunan)));
+            Money sant = Money.of(nz(santunan));
             Money cover = Boolean.TRUE.equals(coverLoan.getValue()) ? m.activeLoanPrincipal() : Money.ZERO;
             Money totalCash = simp.plus(sant);
             sumBox.removeAll();
@@ -938,7 +938,7 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
             try {
                 MemberActionResult res = membershipService.processDeathClaim(new DeathClaimCmd(
                         m.id(), tgl.getValue(),
-                        Money.of(Math.round(nz(santunan))),
+                        Money.of(nz(santunan)),
                         Boolean.TRUE.equals(coverLoan.getValue()),
                         cashAccountCode(cashAcc.getValue()),
                         ahliWaris.getValue(),
@@ -1002,16 +1002,12 @@ public class AnggotaView extends VerticalLayout implements BeforeEnterObserver {
         return "Bank BRI".equals(selectedLabel) ? AccountCode.BANK_BRI.code() : AccountCode.KAS_TUNAI.code();
     }
 
-    private NumberField rupiahField(String label, long initial) {
-        NumberField f = new NumberField(label);
-        f.setValue((double) initial);
-        f.setMin(0);
-        f.setStep(1000);
-        return f;
+    private RupiahField rupiahField(String label, long initial) {
+        return new RupiahField(label, initial);
     }
 
-    private double nz(NumberField f) {
-        return f.getValue() == null ? 0.0 : f.getValue();
+    private long nz(RupiahField f) {
+        return f == null ? 0L : f.getRupiah();
     }
 
     private String currentActor() {

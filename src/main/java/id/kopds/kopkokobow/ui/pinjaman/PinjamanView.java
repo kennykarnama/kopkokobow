@@ -59,6 +59,7 @@ import id.kopds.kopkokobow.shared.domain.PageResult;
 import id.kopds.kopkokobow.ui.components.LoanApplicationFormDialog;
 import id.kopds.kopkokobow.ui.components.MemberSuggestionHelper;
 import id.kopds.kopkokobow.ui.components.PaginationBar;
+import id.kopds.kopkokobow.ui.components.RupiahField;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog.DefaultSlipTab;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
@@ -101,7 +102,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
     private Consumer<LocalDate> onInputDateChanged;
 
     private ComboBox<LoanType> loanTypeCombo;
-    private NumberField pokokField;
+    private RupiahField pokokField;
     private IntegerField tenorField;
     private NumberField bungaField;
     private DatePicker tanggalPicker;
@@ -117,7 +118,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
 
     private Checkbox topupCheck;
     private ComboBox<LoanApplication> topupLoanCombo;
-    private NumberField topupBungaField;
+    private RupiahField topupBungaField;
     private Div summaryLines;
     private Span netCashValue;
     private boolean updatingAutoFields = false;
@@ -517,7 +518,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
 
             topupBungaField.setWidthFull();
             topupBungaField.setEnabled(false);
-            topupBungaField.setValue((double) memberActiveLoans.getFirst().monthlyInterest(policy.metodeBunga()).rupiah());
+            topupBungaField.setRupiah(memberActiveLoans.getFirst().monthlyInterest(policy.metodeBunga()).rupiah());
 
             topupCheck.addValueChangeListener(e -> {
                 boolean on = Boolean.TRUE.equals(e.getValue());
@@ -527,7 +528,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
             });
             topupLoanCombo.addValueChangeListener(e -> {
                 if (e.getValue() != null) {
-                    topupBungaField.setValue((double) e.getValue().monthlyInterest(policy.metodeBunga()).rupiah());
+                    topupBungaField.setRupiah(e.getValue().monthlyInterest(policy.metodeBunga()).rupiah());
                 }
                 refreshSummary();
             });
@@ -619,7 +620,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
     private void applyAutoDeductions() {
         if (tenorField == null || pokokField == null) return;
         int tenor = tenorField.getValue() == null ? 1 : Math.max(1, tenorField.getValue());
-        Money pokok = Money.of(Math.round(nz(pokokField)));
+        Money pokok = Money.of(nz(pokokField));
         LoanType type = loanTypeCombo.getValue() == null ? LoanType.REGULER : loanTypeCombo.getValue();
         LoanDeductionBreakdown def = lendingService.defaultDeductions(pokok, tenor, type);
 
@@ -644,7 +645,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
 
     private void refreshSummary() {
         if (summaryLines == null || pokokField == null) return;
-        Money pokok = Money.of(Math.max(0, Math.round(nz(pokokField))));
+        Money pokok = Money.of(Math.max(0L, nz(pokokField)));
         int tenor = tenorField.getValue() == null ? 1 : Math.max(1, tenorField.getValue());
         double bungaPct = Math.max(0, nz(bungaField));
 
@@ -669,7 +670,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         if (topupCheck != null && Boolean.TRUE.equals(topupCheck.getValue()) && topupLoanCombo.getValue() != null) {
             LoanApplication old = topupLoanCombo.getValue();
             topupPokok = old.sisaPokok();
-            topupBunga = Money.of(Math.max(0, Math.round(nz(topupBungaField))));
+            topupBunga = Money.of(Math.max(0L, nz(topupBungaField)));
             topupPk = old.noPk();
         }
 
@@ -720,7 +721,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
             Money topupBunga = Money.ZERO;
             if (topupCheck != null && Boolean.TRUE.equals(topupCheck.getValue()) && topupLoanCombo.getValue() != null) {
                 parentId = topupLoanCombo.getValue().id();
-                topupBunga = Money.of(Math.round(nz(topupBungaField)));
+                topupBunga = Money.of(nz(topupBungaField));
             }
             String cashAcc = "Bank BRI".equals(cashMethodCombo.getValue())
                     ? AccountCode.BANK_BRI.code() : AccountCode.KAS_TUNAI.code();
@@ -728,7 +729,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
             SubmitLoanCmd cmd = new SubmitLoanCmd(
                     selectedMember.id(),
                     loanTypeCombo.getValue(),
-                    Money.of(Math.round(nz(pokokField))),
+                    Money.of(nz(pokokField)),
                     tanggalPicker.getValue(),
                     tenorField.getValue() == null ? 0 : tenorField.getValue(),
                     nz(bungaField),
@@ -832,7 +833,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         NumberField fSwk = pctField("SWK (%)", loan.deductions().swkPersen());
         NumberField fAsr = pctField("Asuransi Perlindungan Pinj. Uang (%)", loan.deductions().asuransiPersen());
         NumberField fAdm = pctField("Administrasi Pinjaman (%)", loan.deductions().admPersen());
-        NumberField fTopupBunga = rupiahField("Bunga Pelunasan Top-Up (Rp)", loan.topupPayoffBunga().rupiah());
+        RupiahField fTopupBunga = rupiahField("Bunga Pelunasan Top-Up (Rp)", loan.topupPayoffBunga().rupiah());
         fTopupBunga.setVisible(loan.parentTopupLoanId() != null);
 
         ComboBox<String> fCash = new ComboBox<>("Sumber Dana");
@@ -851,7 +852,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
                     loan.pokokAwal(), Math.max(0, nz(fSwk)), Math.max(0, nz(fAsr)),
                     0.0, Math.max(0, nz(fAdm))
             );
-            Money tb = loan.parentTopupLoanId() != null ? Money.of(Math.max(0, Math.round(nz(fTopupBunga)))) : Money.ZERO;
+            Money tb = loan.parentTopupLoanId() != null ? Money.of(Math.max(0L, nz(fTopupBunga))) : Money.ZERO;
             Money net = loan.pokokAwal().minus(b.totalPotongan()).minus(loan.topupPayoffPokok()).minus(tb);
             preview.removeAll();
             preview.add(
@@ -859,9 +860,10 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
                     summaryRow("Uang Diterima Bersih", net.formatRupiah(), net.isNegative() ? "var(--kop-danger)" : "var(--kop-primary)", true)
             );
         };
-        for (NumberField nf : new NumberField[]{fSwk, fAsr, fAdm, fTopupBunga}) {
+        for (NumberField nf : new NumberField[]{fSwk, fAsr, fAdm}) {
             nf.addValueChangeListener(e -> upd.run());
         }
+        fTopupBunga.addValueChangeListener(e -> upd.run());
         upd.run();
 
         VerticalLayout body = new VerticalLayout(
@@ -882,7 +884,7 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
                 String cashAcc = "Bank BRI".equals(fCash.getValue()) ? AccountCode.BANK_BRI.code() : AccountCode.KAS_TUNAI.code();
                 lendingService.updateAsuransiPinjaman(loan.id(), new UpdateAsuransiCmd(
                         nz(fSwk), nz(fAsr), 0.0, nz(fAdm),
-                        Money.of(Math.round(nz(fTopupBunga))), cashAcc, fCatatan.getValue()
+                        Money.of(nz(fTopupBunga)), cashAcc, fCatatan.getValue()
                 ), currentActor());
                 d.close();
                 Notification.show("Asuransi pinjaman " + loan.noPk() + " diperbarui.", 3500, Notification.Position.TOP_END)
@@ -1232,14 +1234,8 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         return row;
     }
 
-    private NumberField rupiahField(String label, long initial) {
-        NumberField f = new NumberField(label);
-        f.setValue((double) initial);
-        f.setMin(0);
-        f.setStep(100_000);
-        f.setValueChangeMode(ValueChangeMode.EAGER);
-        f.setValueChangeTimeout(200);
-        return f;
+    private RupiahField rupiahField(String label, long initial) {
+        return new RupiahField(label, initial);
     }
 
     private NumberField pctField(String label, double initial) {
@@ -1251,6 +1247,10 @@ public class PinjamanView extends VerticalLayout implements BeforeEnterObserver 
         f.setValueChangeMode(ValueChangeMode.EAGER);
         f.setValueChangeTimeout(200);
         return f;
+    }
+
+    private long nz(RupiahField f) {
+        return f == null ? 0L : f.getRupiah();
     }
 
     private double nz(NumberField f) {

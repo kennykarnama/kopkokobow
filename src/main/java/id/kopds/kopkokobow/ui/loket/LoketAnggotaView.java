@@ -18,7 +18,6 @@ import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.notification.NotificationVariant;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
-import com.vaadin.flow.component.textfield.NumberField;
 import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.router.BeforeEnterEvent;
 import com.vaadin.flow.router.BeforeEnterObserver;
@@ -47,6 +46,7 @@ import id.kopds.kopkokobow.ui.components.LiveReceiptCard.ReceiptLoanLine;
 import id.kopds.kopkokobow.ui.components.MemberSuggestionHelper;
 import id.kopds.kopkokobow.ui.components.ProfileAvatar;
 import id.kopds.kopkokobow.ui.components.RapelMonthStrip;
+import id.kopds.kopkokobow.ui.components.RupiahField;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog;
 import id.kopds.kopkokobow.ui.components.ThermalReceiptDialog.DefaultSlipTab;
 import id.kopds.kopkokobow.ui.layout.MainLayout;
@@ -86,8 +86,8 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
     private LiveReceiptCard receiptCard;
     private DatePicker payDatePicker;
     private ComboBox<String> methodCombo;
-    private NumberField wajibRateField;
-    private NumberField daukRateField;
+    private RupiahField wajibRateField;
+    private RupiahField daukRateField;
     private Span duesSummarySpan;
     private Span loanSummarySpan;
     private Button savePrintBtn;
@@ -410,9 +410,9 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         hdr.add(pk, sisa, loanStatusBadge);
         hdr.expand(pk);
 
-        NumberField pokokField = rupiahField("Bayar Pokok (Rp)", 0);
-        NumberField bungaField = rupiahField("Bayar Bunga (Rp)", 0);
-        NumberField atbField = rupiahField("ATB (Rp)", 0);
+        RupiahField pokokField = rupiahField("Bayar Pokok (Rp)", 0);
+        RupiahField bungaField = rupiahField("Bayar Bunga (Rp)", 0);
+        RupiahField atbField = rupiahField("ATB (Rp)", 0);
         atbField.setTooltipText("Angsuran Terbayar Bunga — terisi otomatis, bisa diubah Bendahara");
         pokokField.setWidthFull();
         bungaField.setWidthFull();
@@ -447,19 +447,19 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         boolean[] syncingAtb = {false};
         Runnable syncSuggestedAtb = () -> {
             if (manualAtb[0]) return;
-            Money p = Money.of(Math.round(nz(pokokField)));
-            Money b = Money.of(Math.round(nz(bungaField)));
+            Money p = Money.of(nz(pokokField));
+            Money b = Money.of(nz(bungaField));
             syncingAtb[0] = true;
             try {
-                atbField.setValue((double) loan.suggestedAtb(p, b, metodeBunga).rupiah());
+                atbField.setRupiah(loan.suggestedAtb(p, b, metodeBunga).rupiah());
             } finally {
                 syncingAtb[0] = false;
             }
         };
 
         Runnable syncPresetVisuals = () -> {
-            long pVal = Math.round(nz(pokokField));
-            long bVal = Math.round(nz(bungaField));
+            long pVal = nz(pokokField);
+            long bVal = nz(bungaField);
             boolean hasAmount = pVal > 0 || bVal > 0;
 
             boolean isNormal = pVal == normalPokok.rupiah() && bVal == normalBunga.rupiah() && hasAmount;
@@ -505,15 +505,15 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
 
         btnNormal.addClickListener(e -> {
             manualAtb[0] = false;
-            long pVal = Math.round(nz(pokokField));
-            long bVal = Math.round(nz(bungaField));
+            long pVal = nz(pokokField);
+            long bVal = nz(bungaField);
             boolean alreadyNormal = pVal == normalPokok.rupiah() && bVal == normalBunga.rupiah() && (pVal > 0 || bVal > 0);
             if (alreadyNormal) {
-                pokokField.setValue(0.0);
-                bungaField.setValue(0.0);
+                pokokField.setRupiah(0L);
+                bungaField.setRupiah(0L);
             } else {
-                pokokField.setValue((double) normalPokok.rupiah());
-                bungaField.setValue((double) normalBunga.rupiah());
+                pokokField.setRupiah(normalPokok.rupiah());
+                bungaField.setRupiah(normalBunga.rupiah());
             }
             syncSuggestedAtb.run();
             syncPresetVisuals.run();
@@ -521,15 +521,15 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
 
         btnBunga.addClickListener(e -> {
             manualAtb[0] = false;
-            long pVal = Math.round(nz(pokokField));
-            long bVal = Math.round(nz(bungaField));
+            long pVal = nz(pokokField);
+            long bVal = nz(bungaField);
             boolean alreadyBunga = pVal == 0 && bVal == normalBunga.rupiah() && normalBunga.isPositive();
             if (alreadyBunga) {
-                pokokField.setValue(0.0);
-                bungaField.setValue(0.0);
+                pokokField.setRupiah(0L);
+                bungaField.setRupiah(0L);
             } else {
-                pokokField.setValue(0.0);
-                bungaField.setValue((double) normalBunga.rupiah());
+                pokokField.setRupiah(0L);
+                bungaField.setRupiah(normalBunga.rupiah());
             }
             syncSuggestedAtb.run();
             syncPresetVisuals.run();
@@ -537,15 +537,15 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
 
         btnLunas.addClickListener(e -> {
             manualAtb[0] = false;
-            long pVal = Math.round(nz(pokokField));
-            long bVal = Math.round(nz(bungaField));
+            long pVal = nz(pokokField);
+            long bVal = nz(bungaField);
             boolean alreadyLunas = pVal == loan.sisaPokok().rupiah() && bVal == normalBunga.rupiah() && loan.sisaPokok().isPositive();
             if (alreadyLunas) {
-                pokokField.setValue(0.0);
-                bungaField.setValue(0.0);
+                pokokField.setRupiah(0L);
+                bungaField.setRupiah(0L);
             } else {
-                pokokField.setValue((double) loan.sisaPokok().rupiah());
-                bungaField.setValue((double) normalBunga.rupiah());
+                pokokField.setRupiah(loan.sisaPokok().rupiah());
+                bungaField.setRupiah(normalBunga.rupiah());
             }
             syncSuggestedAtb.run();
             syncPresetVisuals.run();
@@ -553,8 +553,8 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
 
         btnClear.addClickListener(e -> {
             manualAtb[0] = false;
-            pokokField.setValue(0.0);
-            bungaField.setValue(0.0);
+            pokokField.setRupiah(0L);
+            bungaField.setRupiah(0L);
             syncSuggestedAtb.run();
             syncPresetVisuals.run();
         });
@@ -579,16 +579,16 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
     private void refreshReceipt() {
         if (currentCtx == null || receiptCard == null || rapelStrip == null) return;
         List<Integer> months = rapelStrip.getSelectedMonths();
-        Money wajibPer = Money.of(Math.round(nz(wajibRateField)));
-        Money daukPer = Money.of(Math.round(nz(daukRateField)));
+        Money wajibPer = Money.of(nz(wajibRateField));
+        Money daukPer = Money.of(nz(daukRateField));
         Money totalWajib = wajibPer.multiply(months.size());
         Money totalDauk = daukPer.multiply(months.size());
 
         List<ReceiptLoanLine> loanLines = new ArrayList<>();
         Money totalLoan = Money.ZERO;
         for (LoanInputRow lr : loanInputs.values()) {
-            Money p = Money.of(Math.round(nz(lr.pokokField())));
-            Money b = Money.of(Math.round(nz(lr.bungaField())));
+            Money p = Money.of(nz(lr.pokokField()));
+            Money b = Money.of(nz(lr.bungaField()));
             if (p.isPositive() || b.isPositive()) {
                 loanLines.add(new ReceiptLoanLine(lr.loan().noPk(), p, b));
                 totalLoan = totalLoan.plus(p).plus(b);
@@ -647,13 +647,13 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
             List<LoanPaymentInput> lps = new ArrayList<>();
             Map<Long, ActiveLoanItem> prePaymentLoans = new LinkedHashMap<>();
             for (LoanInputRow lr : loanInputs.values()) {
-                Money p = Money.of(Math.round(nz(lr.pokokField())));
-                Money b = Money.of(Math.round(nz(lr.bungaField())));
+                Money p = Money.of(nz(lr.pokokField()));
+                Money b = Money.of(nz(lr.bungaField()));
                 lps.add(new LoanPaymentInput(
                         lr.loan().loanId(),
                         p,
                         b,
-                        Money.of(Math.round(nz(lr.atbField())))
+                        Money.of(nz(lr.atbField()))
                 ));
                 if (p.isPositive() || b.isPositive()) {
                     prePaymentLoans.put(lr.loan().loanId(), lr.loan());
@@ -674,8 +674,8 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
                     payDatePicker.getValue(),
                     cashCode,
                     rapelStrip.getSelectedMonths(),
-                    Money.of(Math.round(nz(wajibRateField))),
-                    Money.of(Math.round(nz(daukRateField))),
+                    Money.of(nz(wajibRateField)),
+                    Money.of(nz(daukRateField)),
                     Money.ZERO,
                     lps
             ), currentActor());
@@ -813,16 +813,12 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
         return d;
     }
 
-    private NumberField rupiahField(String label, long initial) {
-        NumberField f = new NumberField(label);
-        f.setValue((double) initial);
-        f.setMin(0);
-        f.setStep(1000);
-        return f;
+    private RupiahField rupiahField(String label, long initial) {
+        return new RupiahField(label, initial);
     }
 
-    private double nz(NumberField f) {
-        return f == null || f.getValue() == null ? 0.0 : f.getValue();
+    private long nz(RupiahField f) {
+        return f == null ? 0L : f.getRupiah();
     }
 
     private String currentActor() {
@@ -830,5 +826,5 @@ public class LoketAnggotaView extends VerticalLayout implements BeforeEnterObser
                 .map(UserDetails::getUsername).orElse("system");
     }
 
-    private record LoanInputRow(ActiveLoanItem loan, NumberField pokokField, NumberField bungaField, NumberField atbField) {}
+    private record LoanInputRow(ActiveLoanItem loan, RupiahField pokokField, RupiahField bungaField, RupiahField atbField) {}
 }

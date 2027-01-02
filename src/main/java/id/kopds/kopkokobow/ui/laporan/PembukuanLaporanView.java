@@ -63,6 +63,7 @@ import id.kopds.kopkokobow.reporting.domain.MonthlyBundleOptions;
 import id.kopds.kopkokobow.reporting.domain.MonthlyBundlePreview;
 import id.kopds.kopkokobow.reporting.domain.NominatifSimpananRow;
 import id.kopds.kopkokobow.reporting.domain.NominatifUtangRow;
+import id.kopds.kopkokobow.ui.components.RupiahField;
 import id.kopds.kopkokobow.reporting.domain.ShuAllocationPlan;
 import id.kopds.kopkokobow.reporting.domain.TabelarisRow;
 import id.kopds.kopkokobow.reporting.infrastructure.PdfReportWriter;
@@ -1635,21 +1636,21 @@ public class PembukuanLaporanView extends VerticalLayout {
         postDate.setValue(LocalDate.of(fy, 12, 31));
         postDate.setWidthFull();
 
-        com.vaadin.flow.component.textfield.NumberField pphBaseField = new com.vaadin.flow.component.textfield.NumberField(
-                String.format("Dasar Omzet Bruto PPh Final (%.2f%%)", prov.pphFinalPersen()));
-        pphBaseField.setValue((double) prov.defaultPphBase().rupiah());
+        RupiahField pphBaseField = new RupiahField(
+                String.format("Dasar Omzet Bruto PPh Final (%.2f%%)", prov.pphFinalPersen()),
+                prov.defaultPphBase().rupiah());
         pphBaseField.setWidthFull();
 
-        com.vaadin.flow.component.textfield.NumberField insBaseField = new com.vaadin.flow.component.textfield.NumberField(
-                String.format("Dasar Kas Masuk Insentif PP (%.2f%%)", prov.insentifPpPersen()));
-        insBaseField.setValue((double) prov.defaultInsentifBase().rupiah());
+        RupiahField insBaseField = new RupiahField(
+                String.format("Dasar Kas Masuk Insentif PP (%.2f%%)", prov.insentifPpPersen()),
+                prov.defaultInsentifBase().rupiah());
         insBaseField.setWidthFull();
 
         Paragraph previewLbl = new Paragraph();
         previewLbl.getStyle().set("font-size", "0.84rem").set("font-weight", "600");
         Runnable refreshPrev = () -> {
-            long pb = pphBaseField.getValue() == null ? 0L : Math.round(pphBaseField.getValue());
-            long ib = insBaseField.getValue() == null ? 0L : Math.round(insBaseField.getValue());
+            long pb = pphBaseField.getRupiah();
+            long ib = insBaseField.getRupiah();
             long pphAmt = Math.round(pb * prov.pphFinalPersen() / 100.0);
             long insAmt = Math.round(ib * prov.insentifPpPersen() / 100.0);
             previewLbl.setText("Akan diposting: PPh Final " + Money.of(pphAmt).formatRupiah()
@@ -1665,8 +1666,8 @@ public class PembukuanLaporanView extends VerticalLayout {
         Button cancel = new Button("Batal", e -> d.close());
         Button ok = new Button("Ya, Posting Provisi", e -> {
             try {
-                Money pphBase = Money.of(pphBaseField.getValue() == null ? 0L : Math.round(pphBaseField.getValue()));
-                Money insBase = Money.of(insBaseField.getValue() == null ? 0L : Math.round(insBaseField.getValue()));
+                Money pphBase = Money.of(pphBaseField.getRupiah());
+                Money insBase = Money.of(insBaseField.getRupiah());
                 YearEndProvisionResult res = shuRatService.postYearEndProvisions(
                         fy, postDate.getValue(), pphBase, insBase, currentActor());
                 d.close();
