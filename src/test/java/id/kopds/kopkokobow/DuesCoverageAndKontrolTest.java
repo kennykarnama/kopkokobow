@@ -273,13 +273,16 @@ class DuesCoverageAndKontrolTest {
         assertFalse(rLunas.unpaidInRefMonth());
 
         KontrolHutangRow rRapelFull = rows.stream().filter(r -> "PK-T-RAPEL-OK".equals(r.noPk())).findFirst().orElseThrow();
+        assertEquals(0, rRapelFull.priorUnpaidMonthsCount());
         assertEquals(0, rRapelFull.unpaidMonthsCount());
         assertFalse(rRapelFull.unpaidInRefMonth());
         assertEquals(MonthPayStatus.PAID, rRapelFull.monthStatuses()[0]);
         assertEquals(0L, rRapelFull.totalPerMonth()[0]);
 
         KontrolHutangRow rRapelPart = rows.stream().filter(r -> "PK-T-RAPEL-PART".equals(r.noPk())).findFirst().orElseThrow();
-        assertEquals(4, rRapelPart.unpaidMonthsCount());
+        assertEquals(2, rRapelPart.priorUnpaidMonthsCount());
+        assertEquals(4, rRapelPart.currentYearUnpaidMonthsCount());
+        assertEquals(6, rRapelPart.unpaidMonthsCount());
         assertEquals(MonthPayStatus.PAID, rRapelPart.monthStatuses()[2]); // March covered by May rapel
         assertEquals(MonthPayStatus.PAID, rRapelPart.monthStatuses()[3]); // April covered by May rapel
         assertEquals(MonthPayStatus.UNPAID, rRapelPart.monthStatuses()[5]); // June still unpaid
@@ -287,6 +290,49 @@ class DuesCoverageAndKontrolTest {
         KontrolHutangRow rJp = rows.stream().filter(r -> "PK-T-JP".equals(r.noPk())).findFirst().orElseThrow();
         assertEquals(0, rJp.unpaidMonthsCount());
         assertEquals(MonthPayStatus.NOT_DUE, rJp.monthStatuses()[8]);
+    }
+
+    @Test
+    void kontrolHutangAccumulatesUnpaidMonthsFromRealizationDate() {
+        long mId = insertMember(9502, "PEMINJAM MULTI TAHUN", "2024-01-01");
+
+        // 1. Carryover loan past maturity (uncapped): realized Jan 2025, 10X, ATB 1M, sisa 7M (3 paid in 2025, 0 in 2026)
+        // Due Feb-Dec 2025 (11) - 3 paid = 8 prior unpaid + Jan-Oct 2026 (10) = 18 total unpaid
+        insertLoan(mId, "PK-T-OVERDUE", "REGULER", 10_000_000, "2025-01-10", 10, 1_000_000, 7_000_000, "BERJALAN");
+
+        // 2. December prior-year realization: firstDueYM = 2026-01 -> 0 prior unpaid
+        insertLoan(mId, "PK-T-DEC25", "REGULER", 10_000_000, "2025-12-15", 10, 1_000_000, 10_000_000, "BERJALAN");
+
+        // 3. Multi-year DB loan_payments: realized Jun 2025 (6 due months Jul-Dec 2025).
+        // Explicit 2025 DB rows: Jul (pokok+bunga) and Aug (bunga-only) -> 2 paid months in 2025 -> 4 prior unpaid
+        // No double-counting of pre-system principal (pokok_awal - sisa_pokok == allTimeDbPokok == 1M)
+        long lMulti = insertLoan(mId, "PK-T-MULTIY", "REGULER", 10_000_000, "2025-06-01", 10, 1_000_000, 9_000_000, "BERJALAN");
+        insertLoanPay(lMulti, 2025, 7, "2025-07-28", 1_000_000, 150_000, 9_000_000, false);
+        insertLoanPay(lMulti, 2025, 8, "2025-08-28", 0, 150_000, 9_000_000, false);
+
+        // 4. Carryover loan up-to-date in prior year (6 due Jul-Dec 2025, 6 paid = 6M), missed only 2026 months
+        insertLoan(mId, "PK-T-CURRENT25", "REGULER", 12_000_000, "2025-06-01", 12, 1_000_000, 6_000_000, "BERJALAN");
+
+        List<KontrolHutangRow> rows = reportingService.getKontrolHutang(2026, 10, false);
+
+        KontrolHutangRow rOver = rows.stream().filter(r -> "PK-T-OVERDUE".equals(r.noPk())).findFirst().orElseThrow();
+        assertEquals(8, rOver.priorUnpaidMonthsCount());
+        assertEquals(10, rOver.currentYearUnpaidMonthsCount());
+        assertEquals(18, rOver.unpaidMonthsCount());
+        assertTrue(rOver.pastMaturity());
+
+        KontrolHutangRow rDec = rows.stream().filter(r -> "PK-T-DEC25".equals(r.noPk())).findFirst().orElseThrow();
+        assertEquals(0, rDec.priorUnpaidMonthsCount());
+        assertEquals(10, rDec.unpaidMonthsCount());
+
+        KontrolHutangRow rMulti = rows.stream().filter(r -> "PK-T-MULTIY".equals(r.noPk())).findFirst().orElseThrow();
+        assertEquals(4, rMulti.priorUnpaidMonthsCount());
+        assertEquals(10, rMulti.currentYearUnpaidMonthsCount());
+        assertEquals(14, rMulti.unpaidMonthsCount());
+
+        KontrolHutangRow rCur25 = rows.stream().filter(r -> "PK-T-CURRENT25".equals(r.noPk())).findFirst().orElseThrow();
+        assertEquals(0, rCur25.priorUnpaidMonthsCount());
+        assertEquals(10, rCur25.unpaidMonthsCount());
     }
 
     @Test

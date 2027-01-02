@@ -31,7 +31,9 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -2066,6 +2068,39 @@ public class ReportingQueryService {
                 })
                 .list();
 
+        Map<Long, Long> allTimeDbPokokByLoan = new HashMap<>();
+        jdbc.sql("""
+                SELECT loan_id, COALESCE(SUM(bayar_pokok), 0) AS p_amt
+                FROM loan_payments
+                WHERE status = 'POSTED'
+                GROUP BY loan_id
+                """)
+                .query((rs, rowNum) -> {
+                    allTimeDbPokokByLoan.put(rs.getLong("loan_id"), rs.getLong("p_amt"));
+                    return null;
+                })
+                .list();
+
+        Map<Long, Integer> priorDbPaidMonthsByLoan = new HashMap<>();
+        Map<Long, Long> priorDbPokokByLoan = new HashMap<>();
+        jdbc.sql("""
+                SELECT loan_id,
+                       COUNT(DISTINCT (fiscal_year * 100 + period_month)) AS paid_months,
+                       COALESCE(SUM(bayar_pokok), 0) AS p_amt
+                FROM loan_payments
+                WHERE fiscal_year < :fy AND status = 'POSTED'
+                  AND (bayar_pokok > 0 OR bayar_bunga > 0)
+                GROUP BY loan_id
+                """)
+                .param("fy", fiscalYear)
+                .query((rs, rowNum) -> {
+                    long lid = rs.getLong("loan_id");
+                    priorDbPaidMonthsByLoan.put(lid, rs.getInt("paid_months"));
+                    priorDbPokokByLoan.put(lid, rs.getLong("p_amt"));
+                    return null;
+                })
+                .list();
+
         String statusSql = includeLunas ? "l.status IN ('BERJALAN','LUNAS')" : "l.status = 'BERJALAN'";
         List<Map<String, Object>> raw = jdbc.sql("""
                 SELECT l.id, l.no_pk, COALESCE(m.no_urut, m.no_anggota) AS urut, m.no_anggota, m.nama, m.no_hp,
@@ -2089,6 +2124,8 @@ public class ReportingQueryService {
             boolean isLunas = "LUNAS".equals(loanStatus);
             boolean isJangkaPendek = "JANGKA_PENDEK".equals(loanType);
             int tenor = ((Number) row.get("tenor_bulan")).intValue();
+            long pokokAwal = ((Number) row.get("pokok_awal")).longValue();
+            long sisaPokok = ((Number) row.get("sisa_pokok")).longValue();
             long atb = ((Number) row.get("atb_bulanan")).longValue();
 
             long[] pokok = pokokByLoan.getOrDefault(lid, new long[12]);
@@ -2098,6 +2135,28 @@ public class ReportingQueryService {
             for (int m = 1; m <= 12; m++) {
                 total[m - 1] = pokok[m - 1] + bunga[m - 1];
                 totalSetahun += total[m - 1];
+            }
+
+            int priorUnpaidCount = 0;
+            if (!isLunas && tglRealisasi != null) {
+                YearMonth priorYearEnd = YearMonth.of(fiscalYear - 1, 12);
+                YearMonth firstDueYM = (isJangkaPendek && tenor > 0)
+                        ? YearMonth.from(tglRealisasi.plusMonths(tenor))
+                        : YearMonth.from(tglRealisasi).plusMonths(1);
+                if (!firstDueYM.isAfter(priorYearEnd)) {
+                    int priorDueMonths = (int) ChronoUnit.MONTHS.between(firstDueYM, priorYearEnd) + 1;
+                    long allTimeDbPokok = allTimeDbPokokByLoan.getOrDefault(lid, 0L);
+                    long preSystemPaidPokok = Math.max(0L, (pokokAwal - sisaPokok) - allTimeDbPokok);
+                    long priorDbPokok = priorDbPokokByLoan.getOrDefault(lid, 0L);
+                    int priorDbPaidMonths = priorDbPaidMonthsByLoan.getOrDefault(lid, 0);
+                    long effectiveAtb = atb > 0 ? atb : (tenor > 0 ? Math.round((double) pokokAwal / tenor) : 0L);
+                    long epsilon = effectiveAtb > 0 ? Math.min(1_000L, effectiveAtb / 100L) : 0L;
+                    int priorPaidByPokok = effectiveAtb > 0
+                            ? (int) ((preSystemPaidPokok + priorDbPokok + epsilon) / effectiveAtb)
+                            : 0;
+                    int priorPaidMonths = Math.max(priorDbPaidMonths, priorPaidByPokok);
+                    priorUnpaidCount = Math.max(0, priorDueMonths - priorPaidMonths);
+                }
             }
 
             int startMonth = 1;
@@ -2142,12 +2201,13 @@ public class ReportingQueryService {
                 }
 
                 // Rapel principal coverage for active REGULER loans
-                if (!isJangkaPendek && atb > 0 && unpaidCount > 0) {
+                if (!isJangkaPendek && atb > 0 && (unpaidCount > 0 || priorUnpaidCount > 0)) {
                     long cumPokokUpToRef = 0L;
                     for (int m = 1; m <= safeRef; m++) {
                         cumPokokUpToRef += pokok[m - 1];
                     }
-                    int pokokCovered = (int) (cumPokokUpToRef / atb);
+                    long epsilon = Math.min(1_000L, atb / 100L);
+                    int pokokCovered = (int) ((cumPokokUpToRef + epsilon) / atb);
                     int paidInDueWindow = 0;
                     for (int m = Math.max(1, startMonth); m <= safeRef; m++) {
                         if (statuses[m - 1] == MonthPayStatus.PAID) {
@@ -2163,9 +2223,13 @@ public class ReportingQueryService {
                             extraCovered--;
                         }
                     }
+                    if (extraCovered > 0 && priorUnpaidCount > 0) {
+                        priorUnpaidCount -= Math.min(priorUnpaidCount, extraCovered);
+                    }
                 }
             }
 
+            int totalUnpaidCount = isLunas ? 0 : (priorUnpaidCount + unpaidCount);
             boolean unpaidInRef = !isLunas && statuses[safeRef - 1] == MonthPayStatus.UNPAID;
             boolean pastMaturity = !isLunas && tglRealisasi != null && tenor > 0
                     && !tglRealisasi.plusMonths(tenor).isAfter(endOfRefMonth);
@@ -2181,16 +2245,17 @@ public class ReportingQueryService {
                     loanType,
                     tglRealisasi,
                     tenor,
-                    Money.of(((Number) row.get("pokok_awal")).longValue()),
+                    Money.of(pokokAwal),
                     Money.of(atb),
-                    Money.of(((Number) row.get("sisa_pokok")).longValue()),
+                    Money.of(sisaPokok),
                     loanStatus,
                     pokok,
                     bunga,
                     total,
                     statuses,
                     paidCount,
-                    unpaidCount,
+                    priorUnpaidCount,
+                    totalUnpaidCount,
                     unpaidInRef,
                     pastMaturity,
                     Money.of(totalSetahun)

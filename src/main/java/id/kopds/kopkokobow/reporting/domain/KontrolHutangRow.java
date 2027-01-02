@@ -23,8 +23,13 @@ public record KontrolHutangRow(
         long[] totalPerMonth,
         MonthPayStatus[] monthStatuses,
         int paidMonthsCount,
+        int priorUnpaidMonthsCount,
         int unpaidMonthsCount,
         boolean unpaidInRefMonth,
         boolean pastMaturity,
         Money totalBayarSetahun
-) {}
+) {
+    public int currentYearUnpaidMonthsCount() {
+        return Math.max(0, unpaidMonthsCount - priorUnpaidMonthsCount);
+    }
+}

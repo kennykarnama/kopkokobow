@@ -256,7 +256,10 @@ public class KontrolHutangPanel extends VerticalLayout {
             String tipo = "JANGKA_PENDEK".equals(r.loanType())
                     ? "Sementara " + r.tenorBulan() + "X"
                     : "Reguler " + r.tenorBulan() + "X";
-            Div sub = new Div(r.noPk() + " • " + tipo);
+            String realLbl = r.tglRealisasi() == null
+                    ? ""
+                    : " • Realisasi " + MONTHS_SHORT[r.tglRealisasi().getMonthValue() - 1] + " " + r.tglRealisasi().getYear();
+            Div sub = new Div(r.noPk() + " • " + tipo + realLbl);
             sub.getStyle().set("font-size", "0.74rem").set("color", "var(--kop-muted)");
             cell.add(name, sub);
             return cell;
@@ -353,7 +356,17 @@ public class KontrolHutangPanel extends VerticalLayout {
                 cell.add(paidLine);
             }
             if (r.unpaidMonthsCount() > 0) {
-                Div unpaidLine = new Div("Belum: " + formatMonthsForStatus(r, MonthPayStatus.UNPAID, false));
+                int prevYear = selectedYear() - 1;
+                String curUnpaid = formatMonthsForStatus(r, MonthPayStatus.UNPAID, false);
+                String unpaidText;
+                if (r.priorUnpaidMonthsCount() > 0 && r.currentYearUnpaidMonthsCount() > 0) {
+                    unpaidText = "Belum: " + curUnpaid + " (+" + r.priorUnpaidMonthsCount() + " bln s/d " + prevYear + ")";
+                } else if (r.priorUnpaidMonthsCount() > 0) {
+                    unpaidText = "Belum: " + r.priorUnpaidMonthsCount() + " bln (s/d " + prevYear + ")";
+                } else {
+                    unpaidText = "Belum: " + curUnpaid;
+                }
+                Div unpaidLine = new Div(unpaidText);
                 unpaidLine.addClassNames("kop-month-subtext", "kop-month-subtext-unpaid");
                 cell.add(unpaidLine);
             }
@@ -427,8 +440,15 @@ public class KontrolHutangPanel extends VerticalLayout {
             }).setHeader(MONTHS_SHORT[m]).setTextAlign(ColumnTextAlign.CENTER).setWidth("58px").setFlexGrow(0);
         }
 
-        matrixGrid.addColumn(r -> r.unpaidMonthsCount() > 0 ? r.unpaidMonthsCount() + " bln" : "-")
-                .setHeader("Tunggak").setTextAlign(ColumnTextAlign.CENTER).setWidth("74px").setFlexGrow(0);
+        matrixGrid.addComponentColumn(r -> {
+            Span s = new Span(r.unpaidMonthsCount() > 0 ? r.unpaidMonthsCount() + " bln" : "-");
+            if (r.priorUnpaidMonthsCount() > 0) {
+                s.getElement().setAttribute("title",
+                        r.priorUnpaidMonthsCount() + " bln s/d " + (selectedYear() - 1)
+                                + " + " + r.currentYearUnpaidMonthsCount() + " bln di " + selectedYear());
+            }
+            return s;
+        }).setHeader("Tunggak").setTextAlign(ColumnTextAlign.CENTER).setWidth("74px").setFlexGrow(0);
         matrixGrid.addColumn(KontrolHutangRow::noHp).setHeader("No. HP").setWidth("120px").setFlexGrow(0);
 
         if (!readOnly && onPayMember != null) {
@@ -488,7 +508,16 @@ public class KontrolHutangPanel extends VerticalLayout {
             grid.add(card);
         }
 
-        panel.add(hdr, grid);
+        panel.add(hdr);
+        if (r.priorUnpaidMonthsCount() > 0) {
+            Div arrearsNote = new Div("Tunggakan sejak realisasi: " + r.unpaidMonthsCount() + " bln ("
+                    + r.priorUnpaidMonthsCount() + " bln s/d " + (selectedYear() - 1)
+                    + " + " + r.currentYearUnpaidMonthsCount() + " bln di " + selectedYear() + ")");
+            arrearsNote.getStyle().set("font-size", "0.75rem").set("font-weight", "600")
+                    .set("color", "#b91c1c").set("margin-top", "0.2rem");
+            panel.add(arrearsNote);
+        }
+        panel.add(grid);
         return panel;
     }
 

@@ -1135,7 +1135,8 @@ public class PdfReportWriter {
             long unpaidRefCount = rows.stream().filter(KontrolHutangRow::unpaidInRefMonth).count();
             long overdueCount = rows.stream().filter(KontrolHutangRow::pastMaturity).count();
             Paragraph legend = new Paragraph(
-                    "Penanda:  [X] = Belum Bayar Angsuran (s/d " + MONTHS_FULL[safeRef - 1] + ")   |   "
+                    "Penanda:  [X] = Belum Bayar Angsuran (s/d " + MONTHS_FULL[safeRef - 1]
+                            + ")  •  Tgk = Total bln belum bayar sejak realisasi (termasuk thn sebelumnya)   |   "
                             + "Total Pinjaman: " + rows.size()
                             + "   •   Belum Bayar " + MONTHS_FULL[safeRef - 1] + ": " + unpaidRefCount
                             + "   •   Jatuh Tempo: " + overdueCount,

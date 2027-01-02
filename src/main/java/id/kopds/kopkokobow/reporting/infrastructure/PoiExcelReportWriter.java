@@ -1253,19 +1253,21 @@ public class PoiExcelReportWriter {
             int r = 0;
             titleRow(s, r++, "KONTROL HUTANG / ANGSURAN PINJAMAN 12 BULAN — TA " + fy + " (s/d " + MONTHS_SHORT[safeRef - 1] + ")", st);
             r++;
-            String[] headers = new String[23];
+            String[] headers = new String[25];
             headers[0] = "No. Agt";
             headers[1] = "No. PK";
             headers[2] = "Nama Peminjam";
             headers[3] = "No. HP";
             headers[4] = "Jenis";
             headers[5] = "Tenor";
-            headers[6] = "Sisa Pokok";
-            headers[7] = "Status";
-            System.arraycopy(MONTHS_SHORT, 0, headers, 8, 12);
-            headers[20] = "Bln Bayar";
-            headers[21] = "Bln Tunggak";
-            headers[22] = "Total Bayar";
+            headers[6] = "Tgl Realisasi";
+            headers[7] = "Sisa Pokok";
+            headers[8] = "Status";
+            System.arraycopy(MONTHS_SHORT, 0, headers, 9, 12);
+            headers[21] = "Bln Bayar";
+            headers[22] = "Tgk <" + fy;
+            headers[23] = "Bln Tunggak (Total)";
+            headers[24] = "Total Bayar";
             headerRow(s, r++, headers, st);
 
             long sumSisa = 0L;
@@ -1279,10 +1281,11 @@ public class PoiExcelReportWriter {
                 row.createCell(3).setCellValue(item.noHp() == null ? "" : item.noHp());
                 row.createCell(4).setCellValue("JANGKA_PENDEK".equals(item.loanType()) ? "Sementara" : "Reguler");
                 row.createCell(5).setCellValue(item.tenorBulan() + "X");
-                numCell(row, 6, item.sisaPokok().rupiah(), st.money);
+                row.createCell(6).setCellValue(item.tglRealisasi() == null ? "" : item.tglRealisasi().toString());
+                numCell(row, 7, item.sisaPokok().rupiah(), st.money);
                 sumSisa += item.sisaPokok().rupiah();
 
-                Cell stCell = row.createCell(7);
+                Cell stCell = row.createCell(8);
                 if (item.pastMaturity()) {
                     stCell.setCellValue("JATUH TEMPO");
                     stCell.setCellStyle(st.warnCell);
@@ -1296,7 +1299,7 @@ public class PoiExcelReportWriter {
 
                 for (int m = 0; m < 12; m++) {
                     MonthPayStatus ms = item.monthStatuses()[m];
-                    Cell c = row.createCell(8 + m);
+                    Cell c = row.createCell(9 + m);
                     if (ms == MonthPayStatus.UNPAID) {
                         c.setCellValue("X");
                         c.setCellStyle(st.unpaidCell);
@@ -1310,9 +1313,10 @@ public class PoiExcelReportWriter {
                         c.setCellValue("-");
                     }
                 }
-                row.createCell(20).setCellValue(item.paidMonthsCount());
-                row.createCell(21).setCellValue(item.unpaidMonthsCount());
-                numCell(row, 22, item.totalBayarSetahun().rupiah(), st.money);
+                row.createCell(21).setCellValue(item.paidMonthsCount());
+                row.createCell(22).setCellValue(item.priorUnpaidMonthsCount());
+                row.createCell(23).setCellValue(item.unpaidMonthsCount());
+                numCell(row, 24, item.totalBayarSetahun().rupiah(), st.money);
                 sumTotal += item.totalBayarSetahun().rupiah();
             }
 
@@ -1320,12 +1324,12 @@ public class PoiExcelReportWriter {
             Cell lbl = tot.createCell(2);
             lbl.setCellValue("JUMLAH TOTAL");
             lbl.setCellStyle(st.totalLabel);
-            numCell(tot, 6, sumSisa, st.totalMoney);
+            numCell(tot, 7, sumSisa, st.totalMoney);
             for (int m = 0; m < 12; m++) {
-                numCell(tot, 8 + m, sumM[m], st.totalMoney);
+                numCell(tot, 9 + m, sumM[m], st.totalMoney);
             }
-            numCell(tot, 22, sumTotal, st.totalMoney);
-            autoSize(s, 23);
+            numCell(tot, 24, sumTotal, st.totalMoney);
+            autoSize(s, 25);
 
             wb.write(out);
             return out.toByteArray();
