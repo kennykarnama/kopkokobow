@@ -3,6 +3,12 @@
 All notable changes to Koperasi DHS will be documented in this file.
 
 
+## [1.13.0](https://github.com/kennykarnama/kopkokobow/compare/v1.12.0...v1.13.0) (2027-01-02)
+
+### Features
+
+* **kontrol:** accumulate unpaid loan months from realization date ([b871816](https://github.com/kennykarnama/kopkokobow/commit/b871816e3d5d18000e6adf9bb1ee976cc71e6c10))
+
 ## [1.12.0](https://github.com/kennykarnama/kopkokobow/compare/v1.11.0...v1.12.0) (2027-01-02)
 
 ### Features
