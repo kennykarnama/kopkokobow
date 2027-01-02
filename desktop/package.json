@@ -1,6 +1,6 @@
 {
   "name": "kopkokobow-desktop",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
   "description": "Koperasi Dana Hidup Sejahtera (DHS) — Electron Desktop Shell",
   "main": "src/main.js",
